@@ -1,0 +1,62 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+export type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null; session?: string };
+type Run = (action: string, ctx: ExtensionContext) => Promise<Ownership>;
+type Request = { eligible: boolean; ticket?: string; approval?: Promise<boolean> };
+
+// Orca's marker identifies the transport, not the author. A generic RPC client must
+// not be able to grant its own handoff by answering an extension UI request.
+const VERIFY_PARENT = `import ctypes, sys
+buf = ctypes.create_string_buffer(4096)
+n = ctypes.CDLL('/usr/lib/libproc.dylib').proc_pidpath(int(sys.argv[1]), buf, len(buf))
+sys.exit(0 if n > 0 and buf.value == b'/Applications/Orca.app/Contents/MacOS/orca-provider-exec' else 1)`;
+const INSPECTION = new Set(["read", "grep", "find", "ls"]);
+const NO_WORK = "No foreground work was authorized. Answer from available context; do not retry or switch to shell commands.";
+export const isChat = (ctx: ExtensionContext) => ctx.mode === "rpc" && !!process.env.ORCA_STRUCTURED_SESSION;
+
+function readOnly(pi: ExtensionAPI, tool: string) {
+	if (!INSPECTION.has(tool)) return false;
+	const matches = pi.getAllTools().filter(t => t.name === tool);
+	return matches.length === 1 && matches[0].sourceInfo.source === "builtin";
+}
+
+export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: string) {
+	let current: Request = { eligible: false };
+	function start(eligible: boolean) { current = { eligible }; return current; }
+	async function confirm(ctx: ExtensionContext, title: string, detail: string) {
+		if (!isChat(ctx) || !ctx.hasUI) return false;
+		const parent = await pi.exec(python, ["-I", "-c", VERIFY_PARENT, String(process.ppid)], { cwd: root, timeout: 5000 });
+		return !parent.killed && parent.code === 0 && await ctx.ui.confirm(title, detail, { timeout: 120_000 }) === true;
+	}
+
+	async function authorize(ctx: ExtensionContext, request: Request, tool: string) {
+		const yes = await confirm(ctx, `Take foreground control of ${request.ticket}?`, `Allow this chat request to use workspace tools (first: ${tool}). Only this ticket's background writer will yield. /agent-loop-auto returns it to the queue.`);
+		if (!yes || request !== current) return false;
+		const state = await run("status", ctx);
+		if (request !== current || state.ticket !== request.ticket) return false;
+		if (state.mode !== "autonomous") return state.session === ctx.sessionManager.getSessionId() && ["yielding", "interactive"].includes(state.mode);
+		const claimed = await run("enter", ctx);
+		return claimed.ticket === request.ticket && ["yielding", "interactive"].includes(claimed.mode);
+	}
+
+	async function guard(ctx: ExtensionContext, tool: string) {
+		const request = current;
+		try {
+			const state = await run("status", ctx);
+			if (request !== current || (request.ticket && state.ticket !== request.ticket)) return NO_WORK;
+			if (state.mode === "unmanaged") return request.ticket ? NO_WORK : undefined;
+			if (!state.ticket) return NO_WORK;
+			request.ticket = state.ticket;
+			if (state.mode !== "yielding" && readOnly(pi, tool)) return;
+			if (!request.eligible || (state.session && state.session !== ctx.sessionManager.getSessionId())) return NO_WORK;
+			// Parallel tool calls share one decision, including a denial. A queued input,
+			// wake or settled run invalidates that decision, even while its dialog is open.
+			request.approval ??= authorize(ctx, request, tool);
+			if (!await request.approval || request !== current) return NO_WORK;
+			const check = await run("check", ctx);
+			if (current === request && check.ticket === request.ticket && check.mode === "interactive") return;
+			return `${state.ticket}: foreground tools must wait for the same-worktree writer to yield. Respond in chat; do not poll.`;
+		} catch (error) { return `Cannot verify workspace ownership: ${String(error)}. Respond in chat without running this tool.`; }
+	}
+	return { guard, start, confirm, reset() { start(false); }, messageBoundary() { if (current.approval) start(false); } };
+}

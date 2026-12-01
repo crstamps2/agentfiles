@@ -48,7 +48,9 @@ Persistent foreground ownership is outside the autonomous cohort. It does not co
 and must not stop unrelated autonomous tickets.
 
 The interactive lane may claim foreground control only after real interactive user input. Coordinator
-startup, extension wakes, RPC, headless processes, and automated input do not claim it. If the same
+startup, extension wakes, raw RPC input, headless processes, and automated input do not claim it.
+Native Orca Pi Chat can answer questions without ownership. An affirmative handoff dialog in
+the verified host authorizes foreground work for that request; a chat prompt alone does not. If the same
 worktree has a live writer, foreground tools wait for that writer to yield.
 
 Autonomy resumes only when the foreground owner explicitly invokes `/agent-loop-auto`. Returning an

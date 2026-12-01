@@ -297,7 +297,12 @@ $PI_DIR/extensions/interactive-lane  ->  $AF_REPO/tools/pi/extensions/interactiv
 ```
 
 A direct user message in a TUI pane takes foreground ownership of its tracked worktree, outside
-cohort capacity. Coordinator startup, extension wakeups, RPC and headless workers never claim it.
+cohort capacity. In native Orca Pi Chat, questions and built-in read-only inspection do not
+claim the ticket. The first tool that can change a managed workspace asks for confirmation in
+chat. A **Yes** authorizes the current request, not future prompts; the runner still has to
+yield. If confirmation is declined or unavailable, conversation remains available. The macOS
+integration checks for Orca’s installed provider launcher before accepting a dialog reply.
+Coordinator startup, extension wakes, and raw RPC input never authorize a handoff.
 The workspace stays interactive across reloads and exits; `/agent-loop-auto` explicitly returns it
 to the background queue. Existing panes need `/reload` once after installing this extension.
 If the launcher is absent, report this extension as skipped rather than installing a broken hook.

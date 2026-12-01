@@ -4,8 +4,12 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null };
-const REPO = process.env.AF_REPO ?? path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "../../../..");
+import { isChat, orcaChat, type Ownership } from "./orca-chat.ts";
+
+const installedSkill = path.join(os.homedir(), ".pi/agent/skills/agent-loop");
+const REPO = process.env.AF_REPO ?? (fs.existsSync(installedSkill)
+	? path.resolve(fs.realpathSync(installedSkill), "../../..")
+	: path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "../../../.."));
 const RUNNER = path.join(REPO, "common/skills/agent-loop/scripts/runner.py");
 const PYTHON = path.join(os.homedir(), ".local/bin/agent-loop-python");
 const COORDINATOR = /^\/(?:skill:)?loop-watch(?:\s|$)/;
@@ -67,18 +71,53 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
+	const chat = orcaChat(pi, run, PYTHON, REPO);
+	let rpcInput = false, observer = false;
+	function clearChat() { chat.reset(); rpcInput = observer = false; }
+	pi.on("session_shutdown", clearChat);
+	pi.on("message_start", (event, ctx) => {
+		if (isChat(ctx) && (event.message.role === "user" || event.message.role === "custom")) chat.messageBoundary();
+	});
 	pi.on("session_start", async (_event, ctx) => {
+		clearChat();
 		if (ctx.mode !== "tui") return;
 		try { await run("status", ctx); }
 		catch (error) { failure = String(error); }
 	});
 
 	pi.on("input", async (event, ctx) => {
+		if (isChat(ctx)) {
+			clearChat();
+			observer = COORDINATOR.test(event.text.trim());
+			rpcInput = event.source === "rpc" && !event.streamingBehavior && !observer;
+			return;
+		}
 		if (ctx.mode !== "tui" || event.source !== "interactive" || COORDINATOR.test(event.text.trim())) return;
 		await claim(ctx);
 	});
 
 	pi.on("before_agent_start", async (_event, ctx) => {
+		if (isChat(ctx)) {
+			const watch = observer && _event.messageType === "user";
+			const request = chat.start(rpcInput && _event.messageType === "user");
+			rpcInput = observer = false;
+			let content = "Answer normally in this Orca chat. Conversation does not require foreground ownership. For inspection, prefer the available built-in read, grep, find, or ls tools instead of a shell. For requested workspace changes, use the normal tool: this chat can ask for confirmation and hand off only this ticket. Do not send the user to a terminal, run the handoff yourself, or resume the fleet.";
+			try {
+				const state = await run("status", ctx);
+				if (state.mode === "unmanaged") return;
+				request.ticket = state.ticket ?? undefined;
+				if (watch && state.ticket) {
+					// Supply the existing observer's bounded snapshot without granting it a general shell.
+					for (const args of [["watch", "--once"], ["supervise", "status"]]) {
+						const snapshot = await pi.exec(PYTHON, [RUNNER, ...args, "--ticket", state.ticket], { cwd: REPO, timeout: 15_000 });
+						if (snapshot.code !== 0 || snapshot.killed) throw new Error("observer snapshot unavailable");
+						content += `\n${args.join(" ")}: ${snapshot.stdout.trim()}`;
+					}
+					content += "\nReport this observation; do not take a second snapshot.";
+				}
+			} catch { content += "\nWorkspace status could not be verified. Answer from available context."; }
+			return { message: { customType: "interactive-lane", content, display: false } };
+		}
 		if (ctx.mode !== "tui" || !controlling) return;
 		let detail = "";
 		if (failure) detail = `Ownership verification failed: ${failure}. Tools remain blocked until verified.`;
@@ -91,15 +130,20 @@ export default function (pi: ExtensionAPI) {
 		} };
 	});
 
-	pi.on("agent_settled", async () => { userTurn = false; });
+	pi.on("agent_settled", async () => { userTurn = false; clearChat(); });
 
 	pi.on("tool_call", async (_event, ctx) => {
-		if (ctx.mode !== "tui") return;
-		const reason = await guard(ctx);
+		if (!isChat(ctx) && ctx.mode !== "tui") return;
+		const reason = isChat(ctx) ? await chat.guard(ctx, _event.toolName) : await guard(ctx);
 		if (reason) return { block: true, reason };
 	});
 
 	pi.on("user_bash", async (_event, ctx) => {
+		if (isChat(ctx)) {
+			const reason = await chat.guard(ctx, "bash");
+			if (reason) throw new Error(reason);
+			return;
+		}
 		if (ctx.mode !== "tui") return;
 		await claim(ctx);
 		const reason = await guard(ctx);
@@ -111,6 +155,16 @@ export default function (pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			await ctx.waitForIdle();
 			try {
+				if (ctx.mode !== "tui") {
+					if (!isChat(ctx)) return;
+					const state = await run("status", ctx);
+					if (state.mode !== "interactive" || state.session !== ctx.sessionManager.getSessionId()) {
+						ctx.ui.notify("This chat does not own a settled foreground ticket.", "warning");
+						return;
+					}
+					if (!await chat.confirm(ctx, `Return ${state.ticket} to autonomy?`, "Queue only this ticket for normal admission.")) return;
+					clearChat();
+				}
 				const result = await run("return", ctx);
 				returned = true;
 				controlling = false;

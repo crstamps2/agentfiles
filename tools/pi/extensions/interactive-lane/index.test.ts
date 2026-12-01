@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import register from "./index.ts";
 
 type Exec = (command: string, args: string[], options: { cwd: string; timeout: number }) => Promise<{
@@ -19,6 +19,7 @@ function harness(mode = "interactive", initial = "autonomous", cwd = "/tmp/zip-3
 	let killed = false;
 	let fail = false;
 	const pi = {
+		getAllTools: () => [{ name: "read", sourceInfo: { source: "builtin" } }],
 		on: (name: string, callback: any) => handlers.set(name, callback),
 		registerCommand: (name: string, command: any) => commands.set(name, command),
 		exec: async (command: string, args: string[], options: { cwd: string; timeout: number }) => {
@@ -146,6 +147,107 @@ test("a removed session directory does not prevent the ownership helper from ver
 	for (const args of h.calls) {
 		assert.deepEqual(args.slice(-4), ["--worktree", cwd, "--session", "session-a"]);
 	}
+});
+
+function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true, verified = true) {
+	const old = process.env.ORCA_STRUCTURED_SESSION;
+	process.env.ORCA_STRUCTURED_SESSION = "1";
+	t.after(() => { if (old === undefined) delete process.env.ORCA_STRUCTURED_SESSION; else process.env.ORCA_STRUCTURED_SESSION = old; });
+	let mode = "autonomous", dialogs = 0, checks = 0;
+	const h = harness(undefined, undefined, undefined, async (_command, args) => {
+		if (args[0] === "-I") return { code: verified ? 0 : 1, killed: false, stdout: "", stderr: "" };
+		const action = args[2];
+		if (action === "enter") mode = "yielding";
+		if (action === "check") checks++;
+		if (args[1] === "watch" || args[1] === "supervise") return { code: 0, killed: false, stderr: "", stdout: "fixture snapshot" };
+		return { code: 0, killed: false, stderr: "", stdout: JSON.stringify({ mode, ticket: "ZIP-3", ...(mode === "autonomous" ? {} : { session: "session-a" }) }) };
+	});
+	const ctx = { ...h.ctx, mode: "rpc", hasUI: true, ui: { ...h.ctx.ui, confirm: async () => { dialogs++; return typeof approve === "function" ? approve() : approve; } } };
+	return { ...h, ctx, emit: (name: string, event = {}) => h.emit(name, event, ctx),
+		dialogs: () => dialogs, checks: () => checks, yieldWriter: () => { mode = "interactive"; }, unbind: () => { mode = "unmanaged"; } };
+}
+
+test("native chat answers and inspects without taking a managed ticket", async t => {
+	const h = chat(t);
+	await h.emit("input", { source: "rpc", text: "What is this code doing?" });
+	const start = await h.emit("before_agent_start", { messageType: "user" });
+	assert.match(start?.message.content ?? "", /answer normally/i);
+	assert.equal(await h.emit("tool_call", { toolName: "read" }), undefined);
+	assert.equal(h.dialogs(), 0);
+	assert.ok(!h.calls.some(a => a.includes("enter")));
+});
+
+test("native chat confirms work in place and waits for the same writer to yield", async t => {
+	const h = chat(t);
+	await h.emit("input", { source: "rpc", text: "Make that change" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	const [a,b] = await Promise.all(["bash", "edit"].map(toolName => h.emit("tool_call", { toolName })));
+	assert.equal(a?.block, true);
+	assert.equal(b?.block, true);
+	assert.equal(h.dialogs(), 1);
+	assert.equal(h.calls.filter(a => a.includes("enter")).length, 1);
+	h.yieldWriter();
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	assert.ok(h.checks() > 0);
+	await h.emit("agent_settled");
+	await h.emit("before_agent_start", { messageType: "custom" });
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.equal(h.dialogs(), 1);
+});
+
+for (const [name, approve, verified] of [["declined", false, true], ["unverified host", true, false]] as const) {
+	test(`native chat cannot claim or return a ticket after ${name}`, async t => {
+		const h = chat(t, approve, verified);
+		await h.emit("input", { source: "rpc", text: "Please do the edit" });
+		await h.emit("before_agent_start", { messageType: "user" });
+		assert.equal((await h.emit("tool_call", { toolName: "write" }))?.block, true);
+		h.yieldWriter();
+		await h.commands.get("agent-loop-auto").handler("", h.ctx);
+		assert.ok(!h.calls.some(a => a.includes("enter") || a.includes("return")));
+	});
+}
+
+test("a stale native dialog cannot authorize a queued input or a later run", async t => {
+	const dialog = Promise.withResolvers<boolean>();
+	const opened = Promise.withResolvers<void>();
+	const h = chat(t, () => { opened.resolve(); return dialog.promise; });
+	await h.emit("input", { source: "rpc", text: "make the change" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	const pending = h.emit("tool_call", { toolName: "edit" });
+	await opened.promise;
+	await h.emit("input", { source: "rpc", streamingBehavior: "steer", text: "never mind" });
+	dialog.resolve(true);
+	assert.equal((await pending)?.block, true);
+	assert.ok(!h.calls.some(a => a.includes("enter")));
+});
+
+test("the approved ticket must still be bound when the native confirmation returns", async t => {
+	const h = chat(t, async () => { h.unbind(); return true; });
+	await h.emit("input", { source: "rpc", text: "Edit the ticket" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.ok(!h.calls.some(a => a.includes("enter")));
+});
+
+test("a native coordinator gets the bounded snapshot, not a shell or a handoff dialog", async t => {
+	const h = chat(t);
+	await h.emit("input", { source: "rpc", text: "/loop-watch ZIP-3" });
+	const start = await h.emit("before_agent_start", { messageType: "user" });
+	assert.match(start.message.content, /fixture snapshot/);
+	assert.deepEqual(h.calls.filter(a => ["watch", "supervise"].includes(a[1])).map(a => a.slice(1)), [
+		["watch", "--once", "--ticket", "ZIP-3"], ["supervise", "status", "--ticket", "ZIP-3"],
+	]);
+	assert.equal((await h.emit("tool_call", { toolName: "bash" }))?.block, true);
+	assert.equal(h.dialogs(), 0);
+	assert.ok(!h.calls.some(a => a.includes("enter")));
+});
+
+test("the explicit auto command in the owning chat confirms before queueing", async t => {
+	const h = chat(t);
+	h.yieldWriter();
+	await h.commands.get("agent-loop-auto").handler("", h.ctx);
+	assert.equal(h.dialogs(), 1);
+	assert.equal(h.calls.filter(a => a.includes("return")).length, 1);
 });
 
 test("local user bash obeys the same handoff boundary", async () => {

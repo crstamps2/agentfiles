@@ -75,7 +75,10 @@ and higher-authority gates. It returns to autonomy only through:
 /agent-loop-auto
 ```
 
-Automated wakes, RPC, headless input, and `/loop-watch` startup do not claim foreground ownership.
+In native Orca Pi Chat, answer questions normally without taking ownership. For requested edits,
+use the in-chat handoff confirmation; do not redirect the user to a terminal. If the extension
+supplies a bounded observer snapshot, report it instead of repeating the commands.
+Automated wakes, raw RPC input, headless input, and `/loop-watch` startup do not claim foreground ownership.
 Preserve legacy `HUMAN` manual work. If a snapshot reports a ready pull request, report the observed
 pull request and remaining gates once. Do not mark ready, post, merge, deploy, or open new review
 tools without explicit higher-authority authorization.

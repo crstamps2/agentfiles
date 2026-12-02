@@ -51,7 +51,7 @@ def inspect(cfg, key, path, workspace_id, branch, *, locked=False):
             raise ValueError("unverified foreground workspace")
         foreground = interactive._read(td)
         if (foreground.get('ticket') != key or foreground['mode'] != 'interactive'
-                or not foreground.get('session')):
+                or not isinstance(foreground.get('session'), str)):
             raise ValueError("unsettled foreground ownership: wait for handoff")
     if any(os.path.lexists(td / f) for f in ('PARKED', 'PARKED.json', 'workspace.retired.json', 'INTERACTIVE.retired.json')):
         raise ValueError("pending handoff or previous retirement: inspect before retry")

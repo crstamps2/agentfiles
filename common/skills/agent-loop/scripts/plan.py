@@ -16,8 +16,10 @@ import pathlib
 import re
 import subprocess
 import time
+from urllib.parse import urlsplit
 
 import agentdef
+import config
 import contracts
 import procs
 
@@ -57,14 +59,51 @@ class PlanError(RuntimeError):
     pass
 
 
-def export_ticket(key: str, dest: pathlib.Path) -> pathlib.Path:
-    """acli export -> JSON file. Untrusted data; the planner reads it as evidence."""
-    r = subprocess.run(["acli", "jira", "workitem", "view", key, "--fields", "summary,description,status,labels,parent,issuelinks", "--json"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-    if r.returncode or not r.stdout.strip():
-        raise PlanError(f"acli export of {key} failed rc={r.returncode}: {r.stderr.strip()[:300]}")
+def export_ticket(key: str, dest: pathlib.Path, cfg=None) -> pathlib.Path:
+    """Export one complete TWG issue as untrusted planner evidence."""
+    cfg = cfg if cfg is not None else config.load()
+    site = urlsplit(cfg.jira_base_url)
+    try:
+        result = subprocess.run(["twg", "jira", "workitem", "get", key,
+                                 "--site", f"{site.scheme}://{site.netloc}",
+                                 "--fields", "summary,description,status,labels,parent,issuelinks",
+                                 "--output", "json", "--output-summary", "none"],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if result.returncode:
+            raise PlanError(f"TWG export of {key} failed (exit {result.returncode})")
+        payload = json.loads(result.stdout)
+        acquisition = payload["meta"]["acquisition"]
+        expected = {"requested": 1, "returned": 1, "succeeded": 1, "failed": 0, "omitted": 0, "truncated": 0}
+        if (payload.get("apiVersion") != "v2" or payload.get("command") != "jira.workitem.get"
+                or payload.get("errors") or payload.get("error") or payload.get("ok") is False
+                or any(type(acquisition.get(name)) is not int or acquisition[name] != value for name, value in expected.items())
+                or payload["meta"]["evidence"]["coverage"]["status"] != "complete"
+                or payload["meta"]["evidence"]["truncation"]["truncated"] is not False
+                or not isinstance(payload["data"], list) or len(payload["data"]) != 1
+                or payload["data"][0]["key"] != key):
+            raise PlanError(f"TWG export of {key} returned incomplete or mismatched evidence")
+        issue = payload["data"][0]
+        required = ("summary", "description", "status", "labels", "parent", "issuelinks")
+        fields = issue.get("fields", issue)
+        if not isinstance(fields, dict):
+            raise PlanError(f"TWG export of {key} returned invalid issue fields")
+        # Jira omits parent for unparented issues; keep the evidence artifact shape stable.
+        fields = {"parent": None, **fields}
+        if any(name not in fields for name in required):
+            raise PlanError(f"TWG export of {key} is missing requested fields")
+        if (not isinstance(fields["summary"], str) or not fields["summary"].strip()
+                or not isinstance(fields["status"], dict) or not isinstance(fields["status"].get("name"), str)
+                or not fields["status"]["name"].strip()
+                or not isinstance(fields["labels"], list) or not all(isinstance(label, str) for label in fields["labels"])
+                or not isinstance(fields["issuelinks"], list)
+                or (fields["description"] is not None and not isinstance(fields["description"], (str, dict)))
+                or (fields["parent"] is not None and not isinstance(fields["parent"], dict))):
+            raise PlanError(f"TWG export of {key} returned invalid issue fields")
+        exported = {"key": key, "fields": {name: fields[name] for name in required}}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise PlanError(f"TWG export of {key} unavailable or malformed: {type(exc).__name__}") from exc
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(r.stdout)
+    dest.write_text(json.dumps(exported, indent=2))
     return dest
 
 
@@ -301,7 +340,7 @@ def plan_ticket(cfg, key: str, wt, hopper_index: int, stage_root: pathlib.Path) 
     Leaves planning/<key>/{plan.md,tasks.toml,plan-review.md} in the worktree."""
     wt = pathlib.Path(wt); stage_root = pathlib.Path(stage_root); stage_root.mkdir(parents=True, exist_ok=True)
     asg = assignment(cfg, hopper_index)
-    ticket_json = export_ticket(key, stage_root / "ticket.json")
+    ticket_json = export_ticket(key, stage_root / "ticket.json", cfg)
     plan_dir = wt / "planning" / key.lower()
     manifest = plan_dir / "tasks.toml"; review = plan_dir / "plan-review.md"
     log = {"key": key, "author_model": asg["author_model"], "critic_model": asg["critic_model"], "rounds": []}
@@ -386,7 +425,7 @@ def repair_plan(cfg, key: str, wt, hopper_index: int, stage_root: pathlib.Path) 
     log = {"key": key, "author_model": asg["author_model"], "critic_model": asg["critic_model"], "rounds": [], "repair": True}
     if not (manifest.exists() and (plan_dir / "plan.md").exists() and review_verdict(review) == "revise"):
         log["result"] = "failed"; log["reason"] = "nothing to repair: no plan + revise review on disk"; return log
-    ticket_json = export_ticket(key, stage_root / "ticket.json")
+    ticket_json = export_ticket(key, stage_root / "ticket.json", cfg)
     t2 = time.monotonic()
     wm, violations = _run_writer(cfg, key, wt, stage_root, "writer-1", manifest)
     if wm.lower().startswith("blocked"):

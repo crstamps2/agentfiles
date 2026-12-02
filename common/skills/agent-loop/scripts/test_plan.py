@@ -86,7 +86,7 @@ class LoopTests(unittest.TestCase):
         return f
 
     def go(self):
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "shipped_summary", lambda wt: ""), patch.object(plan, "_spent", lambda root: 0.0), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "M-author", "critic_model": "M-critic"}):
             return plan.plan_ticket(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
@@ -146,7 +146,7 @@ class LoopTests(unittest.TestCase):
             return "REVISION: applied 1 blockers"
 
         self.script = [repair_when_informed, self.critic_says("approve")]
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "A", "critic_model": "C"}):
             log = plan.repair_plan(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
         self.assertEqual(log["result"], "approved")
@@ -168,7 +168,7 @@ class LoopTests(unittest.TestCase):
             return "REVIEW: approve"
 
         self.script = [writer_follows_explicit_command_contract] * 4
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "A", "critic_model": "C"}):
             log = plan.repair_plan(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
         self.assertEqual(log["result"], "approved")
@@ -178,7 +178,7 @@ class LoopTests(unittest.TestCase):
         pd = self.wt / "planning" / "zip-7873"; pd.mkdir(parents=True)
         (pd / "plan.md").write_text("plan"); (pd / "tasks.toml").write_text(self.GOOD); (pd / "plan-review.md").write_text("VERDICT: revise\nBLOCKERS:\n1. x")
         self.script = [self.writer_applies('[[tasks]]\nid = "001"\n'), self.writer_applies(self.GOOD), self.critic_says("approve")]
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "A", "critic_model": "C"}):
             log = plan.repair_plan(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
         self.assertEqual(log["result"], "approved"); self.assertEqual(self.calls, ["task-writer", "task-writer", "flagship-critic"])
@@ -194,7 +194,7 @@ class LoopTests(unittest.TestCase):
 
     def test_budget_stops_planning(self):
         self.script = [self.author_writes(self.GOOD), self.critic_says("revise"), self.writer_applies(), self.critic_says("revise")]
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "shipped_summary", lambda wt: ""), patch.object(plan, "_spent", side_effect=[0.0, 30.0]), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "a", "critic_model": "c"}):
             log = plan.plan_ticket(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
@@ -204,7 +204,7 @@ class LoopTests(unittest.TestCase):
         pd = self.wt / "planning" / "zip-7873"; pd.mkdir(parents=True)
         (pd / "plan.md").write_text("plan"); (pd / "tasks.toml").write_text(self.GOOD); (pd / "plan-review.md").write_text("VERDICT: revise\nBLOCKERS:\n1. x")
         self.script = [self.writer_applies(), self.critic_says("approve")]
-        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d: d), \
+        with patch.object(plan, "_run_agent", self.fake_run_agent), patch.object(plan, "export_ticket", lambda k, d, cfg: d), \
              patch.object(plan, "assignment", lambda cfg, i: {"author_model": "A", "critic_model": "C"}):
             log = plan.repair_plan(self.cfg, "ZIP-7873", self.wt, 2, self.stage)
         self.assertEqual(log["result"], "approved"); self.assertEqual(self.calls, ["task-writer", "flagship-critic"])   # no author round

@@ -86,6 +86,8 @@ Only run control actions on explicit authorization. Status and spend remain read
 | --- | --- |
 | Stop one autonomous supervisor, preserving ticket state | `python3 "$R/runner.py" supervise stop --ticket "$TICKET"` |
 | Deliberately park and release a slot | `python3 "$R/runner.py" park --ticket "$TICKET"` |
+| Preview an authorized configured capacity increase | `python3 "$R/runner.py" cohort-grow --dry-run` |
+| Apply the increase without admission or supervisor changes | `python3 "$R/runner.py" cohort-grow --apply` |
 | Inspect admission without starting work | `python3 "$R/runner.py" drip --dry-run` |
 | Cost reporting | `python3 "$R/runner.py" spend` or `python3 "$R/runner.py" ledger` |
 | Inspect configuration | Read the ignored `hopper.toml`; edits require explicit scope and verification. |

@@ -198,6 +198,8 @@ maintenance process and only after reading the current evidence:
 
 | Purpose | Command |
 | --- | --- |
+| Preview an authorized increase to configured cohort capacity | `python3 "$R/runner.py" cohort-grow --dry-run` |
+| Apply that increase without admitting or restarting tickets | `python3 "$R/runner.py" cohort-grow --apply` |
 | Preview a cohort migration | `python3 "$R/runner.py" cohort-migrate --dry-run` |
 | Apply or roll back a reviewed migration | `python3 "$R/runner.py" cohort-migrate --apply` or `python3 "$R/runner.py" cohort-migrate --rollback "$SNAPSHOT"` |
 | Deliberately clear an active recovery contract | `python3 "$R/runner.py" recovery-clear --ticket "$TICKET" --resume-from "$STAGE"` |
@@ -208,6 +210,11 @@ maintenance process and only after reading the current evidence:
 launch, prompt, or relocate a workspace. `repair-approved` does not approve a repair: it records
 the result of a separately authorized and independently verified protected-path change. A migration
 must preserve active bindings, ownership, admission order, and recovery evidence.
+
+For an authorized capacity increase, first update the ignored `[cohort].capacity`, preview with
+`cohort-grow --dry-run`, then apply with `cohort-grow --apply`. Growth preserves existing slots,
+admission order, history, and the hard ceiling under the cohort lease. It refuses shrinking and
+does not admit work; preview and run `drip` separately under the approved intake scope.
 
 Use `/agent-loop` for fleet status and explicitly requested operations. Use `/loop-watch <TICKET>`
 for one bounded, event-driven ticket snapshot. Pause and unpause are explicit operator actions that

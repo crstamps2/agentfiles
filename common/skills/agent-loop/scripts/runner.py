@@ -938,6 +938,9 @@ def main(argv=None) -> int:
     mode = cm.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true"); mode.add_argument("--apply", action="store_true")
     mode.add_argument("--rollback", metavar="SNAPSHOT_ID"); cm.add_argument("--force", action="store_true")
+    cg = sub.add_parser("cohort-grow", help="grow to configured capacity without admitting or restarting tickets")
+    mode = cg.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true"); mode.add_argument("--apply", action="store_true")
     cr = sub.add_parser("cohort-reconcile", help="deterministically recover, retain, release, and refill cohort slots")
     cr.add_argument("--dry-run", action="store_true")
     dp = sub.add_parser("drip", help="fill free in-flight slots from the top of the epic board (Jira Rank order); spinup + supervisor + pane per ticket")
@@ -1003,6 +1006,14 @@ def main(argv=None) -> int:
                 print("\nsnapshot:", cohort_migration.apply(cfg, plan).name)
         except cohort_migration.MigrationError as exc:
             print(f"cohort-migrate: {exc}", file=sys.stderr); return 2
+        return 0
+    if a.cmd == "cohort-grow":
+        import dataclasses, cohort
+        try:
+            value = cohort.grow(cfg, dry_run=a.dry_run)
+        except (cohort.CohortError, OSError) as exc:
+            print(f"cohort-grow: {exc}", file=sys.stderr); return 2
+        print(json.dumps(dataclasses.asdict(value), indent=2))
         return 0
     if a.cmd == "cohort-reconcile":
         import dataclasses, cohort

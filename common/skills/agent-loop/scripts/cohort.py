@@ -196,6 +196,32 @@ def initialize(cfg, capacity: int | None = None, hard_capacity: int | None = Non
         return value
 
 
+def grow(cfg, *, dry_run: bool = False) -> Cohort:
+    """Increase only the configured slot limit; never admit, evict, or restart tickets."""
+    target = cfg.cohort_capacity
+    if type(target) is not int or not 1 <= target <= MAX_HARD_CAPACITY:
+        raise CohortError(f"configured capacity must be between 1 and {MAX_HARD_CAPACITY}")
+    with _lease(cfg, respect_pid_owner=True) as acquired:
+        if not acquired:
+            raise CohortError("cohort lease is already held; retry after its owner yields")
+        value = _load_unlocked(cfg)
+        if target > min(value.hard_capacity, cfg.hard_capacity):
+            raise CohortError("configured capacity exceeds the existing hard ceiling")
+        if target < value.capacity:
+            raise CohortError("cohort-grow cannot shrink or evict existing slots")
+        if target == value.capacity:
+            return value
+        before = value.capacity
+        value.slots.extend(Slot(slot=n) for n in range(before + 1, target + 1))
+        value.capacity = target
+        value.generation += 1
+        value.history.append({"event": "capacity-increased", "from": before, "to": target, "utc": _now()})
+        validate(value)
+        if not dry_run:
+            _save_unlocked(cfg, value)
+        return value
+
+
 def _find(value: Cohort, key: str) -> Slot | None:
     return next((row for row in value.slots if row.ticket == key), None)
 

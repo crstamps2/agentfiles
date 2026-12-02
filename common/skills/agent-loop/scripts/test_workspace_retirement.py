@@ -59,6 +59,17 @@ class RetirementTests(unittest.TestCase):
         self.assertFalse((self.td / "PARKED").exists())
         self.assertEqual(state.load(self.td).state, "retired")
 
+    def test_settled_interactive_record_without_session_can_retire(self):
+        record = '{"mode":"interactive","ticket":"ZIP-1","session":""}'
+        (self.td / 'INTERACTIVE.json').write_text(record)
+        with patch('workspace_retirement.supervisor_absent', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'supervisor'):
+                self.plan()
+        self.retire.commit(self.cfg, self.plan())
+        self.assertEqual((self.td / 'INTERACTIVE.retired.json').read_text(), record)
+        self.assertEqual(state.load(self.td).state, 'retired')
+        self.assertFalse((self.td / 'PARKED').exists())
+
     def test_changed_plan_or_held_writer_never_retires(self):
         plan = self.plan()
         self.ticket.reason = "new decision"

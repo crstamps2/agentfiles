@@ -257,12 +257,11 @@ class MultiEpicTests(DripFixture):
                 "ZIP-6775": [{"key": "ZIP-2", "fields": {"summary": "b", "status": {"name": "Selected for Work"}, "assignee": None}},
                              {"key": "ZIP-1", "fields": {"summary": "a", "status": {"name": "Selected for Work"}, "assignee": None}}]}
         seen = []
-        def acli(args):
-            jql = args[args.index("--jql") + 1]
+        def query(cfg, jql, fields):
             epic = jql.split()[2]
             seen.append(epic)
             return rows[epic]
-        with patch.object(drip, "_acli_json", side_effect=acli):
+        with patch.object(drip, "_jira_query", side_effect=query):
             self.assertEqual([r["key"] for r in drip.board(self.cfg)], ["ZIP-1", "ZIP-2"])   # epic order, no duplicates
         self.assertEqual(seen, ["ZIP-6774", "ZIP-6775"])
         self.patches[1].start()
@@ -303,14 +302,14 @@ class ParkingTests(DripSpinupFailureTests):
 
 
 class DoneInJiraTests(unittest.TestCase):
-    def test_reads_keys_of_done_dependencies_from_acli(self):
-        def acli(argv, **kw):
-            fields = argv[argv.index("--fields") + 1].split(",")
-            # acli prints one null per match when only `key` (not a Jira field) is requested.
-            rows = [None] if fields == ["key"] else [{"key": "ZIP-7872", "fields": {"status": {"name": "Closed"}}}]
-            return drip.subprocess.CompletedProcess(argv, 0, drip.json.dumps(rows), "")
-        with patch.object(drip.subprocess, "run", side_effect=acli):
-            self.assertEqual(drip.done_in_jira(["ZIP-7872"]), {"ZIP-7872"})
+    def test_reads_keys_of_done_dependencies_from_twg(self):
+        cfg = config.load(config.EXAMPLE_PATH)
+        payload = {"apiVersion": "v2", "command": "jira.workitem.query",
+                   "data": {"issues": [{"key": "ZIP-7872", "status": {"name": "Closed"}}]},
+                   "pageInfo": {"hasNextPage": False}}
+        result = drip.subprocess.CompletedProcess(["twg"], 0, drip.json.dumps(payload), "")
+        with patch.object(drip.subprocess, "run", return_value=result):
+            self.assertEqual(drip.done_in_jira(["ZIP-7872"], cfg), {"ZIP-7872"})
 
 
 class DripSerializationTests(unittest.TestCase):

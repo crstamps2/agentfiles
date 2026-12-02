@@ -20,6 +20,7 @@ import json
 import pathlib
 import subprocess
 import time
+from urllib.parse import urlsplit
 
 import cohort
 import recovery
@@ -49,12 +50,46 @@ def limit(cfg) -> int:
 READY_STATUSES = {"Selected for Work", "To Do", "Ready", "Ready for Development"}
 
 
-def _acli_json(args: list[str]):
-    r = subprocess.run(["acli", *args, "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-    if r.returncode or not r.stdout.strip():
-        raise RuntimeError(f"acli {' '.join(args[:3])} failed: {r.stderr.strip()[:200]}")
-    d = json.loads(r.stdout)
-    return d if isinstance(d, list) else d.get("issues", d.get("values", []))
+def _jira_query(cfg, jql: str, fields: str) -> list[dict]:
+    """Read the complete TWG v2 result before making admission or dependency decisions."""
+    site = urlsplit(cfg.jira_base_url)
+    base_argv = ["twg", "jira", "workitem", "query", "--site", f"{site.scheme}://{site.netloc}",
+                 "--jql", jql, "--fields", fields, "--limit", "100",
+                 "--output", "json", "--output-summary", "none"]
+    argv = base_argv
+    rows, cursors = [], set()
+    while True:
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            if result.returncode:
+                raise RuntimeError(f"TWG Jira query failed (exit {result.returncode})")
+            payload = json.loads(result.stdout)
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            raise RuntimeError(f"TWG Jira query unavailable: {type(exc).__name__}") from exc
+        if (not isinstance(payload, dict) or payload.get("apiVersion") != "v2"
+                or payload.get("command") != "jira.workitem.query" or payload.get("errors")):
+            raise RuntimeError("TWG Jira query returned an invalid/error envelope")
+        data = payload.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
+            raise RuntimeError("TWG Jira query returned incomplete results")
+        # TWG omits pageInfo on the terminal page, even when it fills the requested limit.
+        pagination = payload.get("pageInfo", {"hasNextPage": False})
+        if not isinstance(pagination, dict) or type(pagination.get("hasNextPage")) is not bool:
+            raise RuntimeError("TWG Jira query returned incomplete pagination")
+        for row in data["issues"]:
+            values = row.get("fields", row) if isinstance(row, dict) else None
+            if (not isinstance(values, dict) or not isinstance(row.get("key"), str) or not row["key"]
+                    or not isinstance(values.get("status"), dict) or not values["status"].get("name")
+                    or ("summary" in fields.split(",") and not isinstance(values.get("summary"), str))):
+                raise RuntimeError("TWG Jira query returned an invalid issue")
+            rows.append({"key": row["key"], "fields": values})
+        if not pagination["hasNextPage"]:
+            return rows
+        cursor = pagination.get("nextCursor")
+        if not isinstance(cursor, str) or not cursor or cursor in cursors:
+            raise RuntimeError("TWG Jira query pagination is incomplete or repeated")
+        cursors.add(cursor)
+        argv = [*base_argv, "--after", cursor]
 
 
 def board(cfg) -> list[dict]:
@@ -70,7 +105,7 @@ def board(cfg) -> list[dict]:
         if d.get("jql_extra"):
             jql += f" AND ({d['jql_extra']})"
         jql += " ORDER BY Rank ASC"
-        for r in _acli_json(["jira", "workitem", "search", "--jql", jql, "--fields", "key,summary,status,assignee,issuetype"]):
+        for r in _jira_query(cfg, jql, "key,summary,status,assignee,issuetype"):
             if r["key"] in seen:
                 continue
             seen.add(r["key"])
@@ -79,10 +114,10 @@ def board(cfg) -> list[dict]:
     return out
 
 
-def done_in_jira(keys: list[str]) -> set[str]:
+def done_in_jira(keys: list[str], cfg) -> set[str]:
     if not keys:
         return set()
-    rows = _acli_json(["jira", "workitem", "search", "--jql", f"key in ({','.join(keys)}) AND statusCategory = Done", "--fields", "status"])
+    rows = _jira_query(cfg, f"key in ({','.join(keys)}) AND statusCategory = Done", "status")
     return {r["key"] for r in rows}
 
 
@@ -148,7 +183,7 @@ def candidates(cfg, log=print) -> list[dict]:
         if t.state in TERMINAL:
             gated.add(t.key)
     all_deps = sorted({d for spec in cfg.tickets.values() for d in spec.deps})
-    done = done_in_jira(all_deps)
+    done = done_in_jira(all_deps, cfg)
     out = []
     for r in rows:
         spec = cfg.tickets.get(r["key"])

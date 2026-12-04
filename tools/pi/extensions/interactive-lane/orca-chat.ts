@@ -23,20 +23,28 @@ function readOnly(pi: ExtensionAPI, tool: string) {
 export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: string) {
 	let current: Request = { eligible: false };
 	function start(eligible: boolean) { current = { eligible }; return current; }
-	async function confirm(ctx: ExtensionContext, title: string, detail: string) {
+	async function verifiedHost(ctx: ExtensionContext) {
 		if (!isChat(ctx) || !ctx.hasUI) return false;
 		const parent = await pi.exec(python, ["-I", "-c", VERIFY_PARENT, String(process.ppid)], { cwd: root, timeout: 5000 });
-		return !parent.killed && parent.code === 0 && await ctx.ui.confirm(title, detail, { timeout: 120_000 }) === true;
+		return !parent.killed && parent.code === 0;
+	}
+
+	async function confirm(ctx: ExtensionContext, title: string, detail: string) {
+		return await verifiedHost(ctx) && await ctx.ui.confirm(title, detail, { timeout: 120_000 }) === true;
+	}
+
+	function owns(ctx: ExtensionContext, state: Ownership) {
+		return (state.mode === "yielding" || state.mode === "interactive") && state.session === ctx.sessionManager.getSessionId();
 	}
 
 	async function authorize(ctx: ExtensionContext, request: Request, tool: string) {
-		const yes = await confirm(ctx, `Take foreground control of ${request.ticket}?`, `Allow this chat request to use workspace tools (first: ${tool}). Only this ticket's background writer will yield. /agent-loop-auto returns it to the queue.`);
+		const yes = await confirm(ctx, `Take foreground control of ${request.ticket}?`, `Let this chat use workspace tools (first: ${tool}) after the background writer yields. Foreground control stays with this chat until /agent-loop-auto returns the ticket to the queue.`);
 		if (!yes || request !== current) return false;
 		const state = await run("status", ctx);
 		if (request !== current || state.ticket !== request.ticket) return false;
-		if (state.mode !== "autonomous") return state.session === ctx.sessionManager.getSessionId() && ["yielding", "interactive"].includes(state.mode);
+		if (state.mode !== "autonomous") return owns(ctx, state);
 		const claimed = await run("enter", ctx);
-		return claimed.ticket === request.ticket && ["yielding", "interactive"].includes(claimed.mode);
+		return claimed.ticket === request.ticket && owns(ctx, claimed);
 	}
 
 	async function guard(ctx: ExtensionContext, tool: string) {
@@ -48,13 +56,14 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			if (!state.ticket) return NO_WORK;
 			request.ticket = state.ticket;
 			if (state.mode !== "yielding" && readOnly(pi, tool)) return;
-			if (!request.eligible || (state.session && state.session !== ctx.sessionManager.getSessionId())) return NO_WORK;
-			// Parallel tool calls share one decision, including a denial. A queued input,
-			// wake or settled run invalidates that decision, even while its dialog is open.
-			request.approval ??= authorize(ctx, request, tool);
+			if (!request.eligible || (state.mode !== "autonomous" && !owns(ctx, state))) return NO_WORK;
+			// Share the current turn's host check or dialog. Durable authority is the
+			// runner's ownership record, not a cached Yes carried across turns.
+			request.approval ??= owns(ctx, state) ? verifiedHost(ctx) : authorize(ctx, request, tool);
 			if (!await request.approval || request !== current) return NO_WORK;
 			const check = await run("check", ctx);
-			if (current === request && check.ticket === request.ticket && check.mode === "interactive") return;
+			if (current !== request || check.ticket !== request.ticket || !owns(ctx, check)) return NO_WORK;
+			if (check.mode === "interactive") return;
 			return `${state.ticket}: foreground tools must wait for the same-worktree writer to yield. Respond in chat; do not poll.`;
 		} catch (error) { return `Cannot verify workspace ownership: ${String(error)}. Respond in chat without running this tool.`; }
 	}

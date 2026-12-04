@@ -50,7 +50,9 @@ and must not stop unrelated autonomous tickets.
 The interactive lane may claim foreground control only after real interactive user input. Coordinator
 startup, extension wakes, raw RPC input, headless processes, and automated input do not claim it.
 Native Orca Pi Chat can answer questions without ownership. An affirmative handoff dialog in
-the verified host authorizes foreground work for that request; a chat prompt alone does not. If the same
+the verified host takes foreground control for that worktree and chat session. A chat prompt alone
+cannot take control. Later direct user requests in the same verified, owning chat reuse the native
+ownership record without another dialog; automated input and other sessions cannot reuse it. If the
 worktree has a live writer, foreground tools wait for that writer to yield.
 
 Autonomy resumes only when the foreground owner explicitly invokes `/agent-loop-auto`. Returning an

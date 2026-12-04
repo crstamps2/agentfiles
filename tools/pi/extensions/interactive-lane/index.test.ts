@@ -153,18 +153,20 @@ function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true
 	const old = process.env.ORCA_STRUCTURED_SESSION;
 	process.env.ORCA_STRUCTURED_SESSION = "1";
 	t.after(() => { if (old === undefined) delete process.env.ORCA_STRUCTURED_SESSION; else process.env.ORCA_STRUCTURED_SESSION = old; });
-	let mode = "autonomous", dialogs = 0, checks = 0;
+	let mode = "autonomous", owner = "session-a", dialogs = 0, checks = 0;
 	const h = harness(undefined, undefined, undefined, async (_command, args) => {
 		if (args[0] === "-I") return { code: verified ? 0 : 1, killed: false, stdout: "", stderr: "" };
 		const action = args[2];
 		if (action === "enter") mode = "yielding";
+		if (action === "return") mode = "autonomous";
 		if (action === "check") checks++;
 		if (args[1] === "watch" || args[1] === "supervise") return { code: 0, killed: false, stderr: "", stdout: "fixture snapshot" };
-		return { code: 0, killed: false, stderr: "", stdout: JSON.stringify({ mode, ticket: "ZIP-3", ...(mode === "autonomous" ? {} : { session: "session-a" }) }) };
+		return { code: 0, killed: false, stderr: "", stdout: JSON.stringify({ mode: action === "return" ? "queued" : mode, ticket: "ZIP-3", ...(mode === "autonomous" ? {} : { session: owner }) }) };
 	});
 	const ctx = { ...h.ctx, mode: "rpc", hasUI: true, ui: { ...h.ctx.ui, confirm: async () => { dialogs++; return typeof approve === "function" ? approve() : approve; } } };
 	return { ...h, ctx, emit: (name: string, event = {}) => h.emit(name, event, ctx),
-		dialogs: () => dialogs, checks: () => checks, yieldWriter: () => { mode = "interactive"; }, unbind: () => { mode = "unmanaged"; } };
+		dialogs: () => dialogs, checks: () => checks, yieldWriter: () => { mode = "interactive"; }, unbind: () => { mode = "unmanaged"; },
+		setOwner: (session: string) => { owner = session; }, unverify: () => { verified = false; } };
 }
 
 test("native chat answers and inspects without taking a managed ticket", async t => {
@@ -193,6 +195,62 @@ test("native chat confirms work in place and waits for the same writer to yield"
 	await h.emit("before_agent_start", { messageType: "custom" });
 	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
 	assert.equal(h.dialogs(), 1);
+});
+
+test("native chat confirms once per ownership period and asks again after an explicit return", async t => {
+	const h = chat(t);
+	async function startRequest() {
+		await h.emit("input", { source: "rpc", text: "Please edit this" });
+		await h.emit("before_agent_start", { messageType: "user" });
+	}
+
+	await startRequest();
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.equal(h.dialogs(), 1);
+	await h.emit("agent_settled");
+
+	await startRequest();
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true, "the writer is still yielding");
+	assert.equal(h.dialogs(), 1);
+	h.yieldWriter();
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	await h.emit("agent_settled");
+
+	await h.emit("session_shutdown");
+	await h.emit("session_start");
+	await startRequest();
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	assert.equal(h.dialogs(), 1, "session reload must not discard the native ownership record");
+	await h.emit("agent_settled");
+
+	await h.commands.get("agent-loop-auto").handler("", h.ctx);
+	assert.equal(h.dialogs(), 2, "return itself still requires confirmation");
+	await startRequest();
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.equal(h.dialogs(), 3, "returning invalidates the previous takeover approval");
+	assert.equal(h.calls.filter(a => a[2] === "enter").length, 2);
+});
+
+test("a native ownership record does not authorize other sessions, unverified hosts, or wakes", async t => {
+	const h = chat(t);
+	h.yieldWriter();
+	h.setOwner("session-b");
+	await h.emit("input", { source: "rpc", text: "Edit this" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+
+	h.setOwner("session-a");
+	await h.emit("input", { source: "extension", text: "Unattended wake" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+
+	h.unverify();
+	await h.emit("input", { source: "rpc", text: "Edit this" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.equal(h.dialogs(), 0);
+	assert.equal(h.checks(), 0);
+	assert.ok(!h.calls.some(a => a[2] === "enter"));
 });
 
 for (const [name, approve, verified] of [["declined", false, true], ["unverified host", true, false]] as const) {

@@ -101,7 +101,7 @@ export default function (pi: ExtensionAPI) {
 			const watch = observer && _event.messageType === "user";
 			const request = chat.start(rpcInput && _event.messageType === "user");
 			rpcInput = observer = false;
-			let content = "Answer normally in this Orca chat. Conversation does not require foreground ownership. For inspection, prefer the available built-in read, grep, find, or ls tools instead of a shell. For requested workspace changes, use the normal tool: this chat can ask for confirmation and hand off only this ticket. Do not send the user to a terminal, run the handoff yourself, or resume the fleet.";
+			let content = "Answer normally in this Orca chat. Conversation does not require foreground ownership. For inspection, prefer the available built-in read, grep, find, or ls tools instead of a shell. For requested workspace changes, use the normal tool: this chat asks for confirmation when taking control of this ticket, not when it already owns it. Do not send the user to a terminal, run the handoff yourself, or resume the fleet.";
 			try {
 				const state = await run("status", ctx);
 				if (state.mode === "unmanaged") return;

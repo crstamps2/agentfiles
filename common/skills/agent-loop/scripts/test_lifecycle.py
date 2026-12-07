@@ -429,14 +429,64 @@ after = ["001"]
         def sh(cmd, cwd, timeout):
             if cmd[:2] == ["git", "rebase"] and len(cmd) == 3:
                 return next(results)
+            if "--diff-filter=U" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "app/a.rb\0", "")
             return subprocess.CompletedProcess(cmd, 0, "", "")
+        def worker(cfg, name, prompt, stage, wt, timeout):
+            agents.append(name)
+            (stage / "stdout.log").write_text("REBASE: done\n")
+            return procs.StageResult(0, False, 0, 0)
         with patch.object(lifecycle, "_sh", side_effect=sh), \
              patch.object(lifecycle, "_resolve_generated_conflicts", return_value=False), \
              patch.object(lifecycle, "_rebase_finished", return_value=True), \
-             patch.object(lifecycle.plan_mod, "_run_agent", side_effect=lambda cfg, name, *a, **k: agents.append(name)):
+             patch.object(lifecycle.plan_mod, "_run_agent", side_effect=worker):
             err = lifecycle._rebase_onto_main(self.cfg, "ZIP-7873", self.wt)
         self.assertEqual(err, "")
         self.assertEqual(agents, ["premium-worker"])
+
+    def test_bot_loop_continues_rebase_after_worker_only_edits_each_conflict(self):
+        def sh(cmd, cwd, timeout):
+            return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+        def git(*args):
+            result = sh(["git", *args], self.wt, 30)
+            result.check_returncode()
+            return result.stdout.strip()
+
+        git("init", "-q"); git("config", "user.name", "Test"); git("config", "user.email", "test@example.com")
+        paths = ("scanner.rb", "scanner_test.rb")
+        for name in paths:
+            (self.wt / name).write_text("base\n")
+        git("add", "--", *paths); git("commit", "-qm", "base")
+        for name in paths:
+            (self.wt / name).write_text("upstream\n")
+        git("commit", "-qam", "upstream"); git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("checkout", "-qb", "ticket", "HEAD^")
+        for name in paths:  # a separate conflict on each replayed commit
+            (self.wt / name).write_text("ticket\n")
+            git("commit", "-qam", name)
+
+        def worker(cfg, agent, prompt, stage, wt, timeout):
+            with (stage / "stdout.log").open("x") as log:
+                if "rebase --continue" in prompt:
+                    log.write("REBASE: blocked — this worker cannot run a rebase\n")
+                else:
+                    for name in git("diff", "--name-only", "--diff-filter=U").splitlines():
+                        self.assertIn(name, prompt)
+                        (wt / name).write_text("upstream\nticket\n")
+                    log.write("REBASE: done\n")
+            return procs.StageResult(0, False, 0, 0)
+
+        tdir = self.bot_loop_ticket()
+        with patch.object(lifecycle.ci, "pr_mergeable", return_value="CONFLICTING"), \
+             patch.object(lifecycle, "_sh", side_effect=sh), patch.object(lifecycle.plan_mod, "_run_agent", side_effect=worker):
+            lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, "ZIP-7873", self.wt, hopper_index=2)
+        ticket = state.load(tdir)
+        self.assertEqual(ticket.state, "gates", ticket.reason)
+        self.assertEqual(git("rev-list", "--count", "origin/main..ticket"), "2")
+        git("merge-base", "--is-ancestor", "origin/main", "ticket")
+        for name in paths:
+            self.assertEqual(git("show", f"ticket:{name}"), "upstream\nticket")
 
     def test_a_rebase_that_moves_dependency_manifests_reinstalls_them(self):
         # main added a JS dependency; the rebased branch pushed with stale node_modules and the
@@ -487,6 +537,8 @@ after = ["001"]
         def sh(cmd, cwd, timeout):
             if cmd == ["git", "rebase", "--abort"]:
                 aborted.append(True)
+            if "--diff-filter=U" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "app/a.rb\0", "")
             rc = 1 if cmd[:2] == ["git", "rebase"] and len(cmd) == 3 else 0
             return subprocess.CompletedProcess(cmd, rc, "", "")
         with patch.object(lifecycle, "_sh", side_effect=sh), \
@@ -1296,7 +1348,7 @@ after = ["001"]
         def sh(cmd, cwd, timeout):
             import subprocess
             if cmd[:2] == ["git", "rebase"] and "--continue" not in cmd: return subprocess.CompletedProcess(cmd, 1, "", "CONFLICT")
-            if "--diff-filter=U" in " ".join(cmd): return subprocess.CompletedProcess(cmd, 0, "app/views/components/zui/x.rb\n", "")
+            if "--diff-filter=U" in cmd: return subprocess.CompletedProcess(cmd, 0, "app/views/components/zui/x.rb" + ("\0" if "-z" in cmd else "\n"), "")
             return subprocess.CompletedProcess(cmd, 0, "", "")
         with patch.object(lifecycle.ci, "behind_base", return_value=2), patch.object(lifecycle, "_sh", side_effect=sh), \
              patch.object(lifecycle.plan_mod, "_run_agent") as worker:

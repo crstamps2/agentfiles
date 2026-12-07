@@ -1084,34 +1084,20 @@ def _resolve_normalized_conflict(path: str, wt: str, normalize_cmd: str) -> bool
 
 
 def _resolve_generated_conflicts(wt) -> bool:
-    """During a rebase, a conflict confined to GENERATED or NORMALIZED files is resolved
-    automatically, then the rebase continues -- for every remaining commit. Any conflict in
-    a hand-written file returns False (the caller aborts and pauses for a human).
-    GENERATED files are replaced wholesale (--ours) and regenerated.
-    NORMALIZED files have their conflict markers resolved hunk-by-hunk (HEAD wins) and are
-    renormalized, preserving non-conflicting additions the commit already applied.
-    (ZIP-7872: .rubocop/zui_todo.yml; ZIP-7875: config/locales/en.yml)"""
-    resolvable = set(GENERATED) | set(NORMALIZED)
-    for _ in range(50):                                  # bounded: one iteration per rebased commit at most
-        conflicted = _sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, 60).stdout.split()
-        if not conflicted:
-            return True
-        if any(p not in resolvable for p in conflicted):
-            return False
-        for p in conflicted:
-            if p in NORMALIZED:
-                if not _resolve_normalized_conflict(p, wt, NORMALIZED[p]):
-                    return False
-            else:
-                _sh(["git", "checkout", "--ours", p], wt, 60)  # during rebase, --ours = the upstream side
-                g = _sh(["bash", "-lc", GENERATED[p]], wt, 900)
-                if g.returncode:
-                    return False
-                _sh(["git", "add", p], wt, 60)
-        r = _sh(["git", "-c", "core.editor=true", "rebase", "--continue"], wt, 600)
-        if r.returncode == 0 and not _sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, 60).stdout.strip():
-            return True
-    return False
+    """Resolve one rebase stop confined to generated or normalized files, ready for the runner to continue."""
+    conflicted = _sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, 60).stdout.splitlines()
+    if not conflicted or any(p not in GENERATED and p not in NORMALIZED for p in conflicted):
+        return False
+    for p in conflicted:
+        if p in NORMALIZED:
+            if not _resolve_normalized_conflict(p, wt, NORMALIZED[p]):
+                return False
+        else:
+            if _sh(["git", "checkout", "--ours", p], wt, 60).returncode:  # during rebase, --ours = the upstream side
+                return False
+            if _sh(["bash", "-lc", GENERATED[p]], wt, 900).returncode or _sh(["git", "add", p], wt, 60).returncode:
+                return False
+    return True
 
 
 RENOTIFY_S = 6 * 3600          # a ticket waiting on a human says so again every 6 hours
@@ -1208,14 +1194,31 @@ def _rebase_finished(wt) -> bool:
     return _sh(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"], wt, 60).returncode == 0
 
 
-REBASE_PROMPT = """# Finish a rebase for {key}
+REBASE_PROMPT = """# Resolve this commit's conflicts for {key}
 
-A `git rebase origin/main` is in progress in `{wt}` and stopped on conflicts in hand-written files.
-Resolve every conflict so that BOTH sides' intent survives: main's change and this ticket's change.
-Then `git add` the files and `git -c core.editor=true rebase --continue`; repeat until the rebase completes.
-Touch only conflicted files. Do not abort, skip commits, push, or edit anything else.
-Conflicted now: {files}
-End with `REBASE: done` or `REBASE: blocked — <one line>`."""
+In `{wt}`, edit only these conflicted files (allowed_files): {files}
+Preserve BOTH sides' intent: main's change and this ticket's change.
+may_edit_tests = true for listed test files only; do not weaken assertions.
+Leave the edits unstaged. Do not change the index, commit, push, or run any rebase command.
+The runner stages the resolution and continues the rebase.
+End with `REBASE: done` only if every listed conflict is resolved, else `REBASE: blocked — <one line>`."""
+
+
+def _resolve_worker_conflicts(cfg, key, wt, files, timeout_s) -> bool:
+    stage = cfg.state_root / "rebase" / key / str(time.time_ns())
+    stage.mkdir(parents=True, exist_ok=True)
+    try:
+        result = plan_mod._run_agent(cfg, "premium-worker", REBASE_PROMPT.format(key=key, wt=wt, files=json.dumps(files)),
+                                     stage, pathlib.Path(wt), timeout_s)
+    except Exception as exc:  # noqa: BLE001
+        print(f"{key}: rebase worker failed to run: {exc}", flush=True)
+        return False
+    if result.returncode != 0 or result.timed_out or not result.terminated or plan_mod._last_marker(stage, "REBASE") != "done":
+        return False
+    git = ["git", "--literal-pathspecs"]
+    if _sh([*git, "add", "-u", "--", *files], wt, 60).returncode:
+        return False
+    return _sh([*git, "diff", "--cached", "--check", "--", *files], wt, 60).returncode == 0
 
 
 DEPENDENCY_MANIFESTS = ("package.json", "yarn.lock", "Gemfile", "Gemfile.lock", ".ruby-version", ".node-version")
@@ -1237,20 +1240,23 @@ def _rebase_onto_main(cfg, key: str, wt) -> str:
     if r.returncode == 0:
         _after_rebase(wt)
         return ""
-    if _resolve_generated_conflicts(wt) and _rebase_finished(wt):
-        _after_rebase(wt)
-        return ""
-    files = _sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, 60).stdout.split()
-    stage = cfg.state_root / "rebase" / key / time.strftime("%Y%m%dT%H%M%S")
-    stage.mkdir(parents=True, exist_ok=True)
-    try:
-        plan_mod._run_agent(cfg, "premium-worker", REBASE_PROMPT.format(key=key, wt=wt, files=", ".join(files) or "see git status"),
-                            stage, pathlib.Path(wt), 1800)
-    except Exception as exc:  # noqa: BLE001
-        print(f"{key}: rebase worker failed to run: {exc}", flush=True)
-    if _rebase_finished(wt):
-        _after_rebase(wt)
-        return ""
+    files = []
+    worker_s = 1800  # shared across commits; another conflict does not buy another half hour
+    for _ in range(50):
+        if not _resolve_generated_conflicts(wt):
+            unmerged = _sh(["git", "diff", "--name-only", "--diff-filter=U", "-z"], wt, 60)
+            files = unmerged.stdout.split("\0")[:-1]
+            if unmerged.returncode or not files or worker_s < 1:
+                break
+            start = time.monotonic()
+            if not _resolve_worker_conflicts(cfg, key, wt, files, int(worker_s)):
+                break
+            worker_s -= time.monotonic() - start
+        if _sh(["git", "-c", "core.editor=true", "rebase", "--continue"], wt, 600).returncode == 0:
+            if _rebase_finished(wt):
+                _after_rebase(wt)
+                return ""
+            break
     _sh(["git", "rebase", "--abort"], wt, 60)
     return f"rebase onto origin/main left conflicts the worker could not resolve: {', '.join(files)[:200]}"
 

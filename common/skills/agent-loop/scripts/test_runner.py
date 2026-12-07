@@ -1042,6 +1042,36 @@ after = ["001"]
         self.assertEqual(t.state, "paused")
         self.assertIn("guard disagreement", t.reason)
 
+    def test_premium_lint_rejections_do_not_send_the_manifest_for_guard_repair(self):
+        # ZIP-9311: RuboCop was in the manifest; Reek was appended by the runner.
+        source = "app/components/worker_touch.rb"
+        tool = self.wt / "bin" / "agent_run"; tool.parent.mkdir()
+        tool.write_text(f'''#!/bin/sh
+if [ "$1" = rubocop ] && grep -q rubocop_offense {source}; then
+    echo '{source}:33:3: C: Naming/RescuedExceptionsVariableName: Use exception instead of e.'
+    exit 1
+fi
+if [ "$3" = reek ] && grep -q reek_warning {source}; then
+    echo '{source} -- 1 warning:'
+    echo '  [19]:NestedIterators: load contains iterators nested 2 deep'
+    exit 2
+fi
+exit 0
+''')
+        tool.chmod(0o755); (self.wt / ".reek.yml").write_text("---\n")
+        git(self.wt, "add", "-A"); git(self.wt, "commit", "-qm", "lint tools")
+        tasks = self.tasks_with(verification_commands=[f"bin/agent_run rubocop --force-exclusion {source}"])
+        outcome, _ = self.run_task("owner", "owner", "rubocop_offense", "reek_warning", tasks=tasks)
+        self.assertEqual(outcome, "blocked")  # all four real attempts spent, not paused for a guard rewrite
+        ticket = state.load(self.cfg.ticket_dir("ZIP-7873"))
+        self.assertIn("reek", ticket.reason)
+        self.assertEqual([e["outcome"] for e in ticket.attempts["ZIP-7873/001"]],
+                         ["protocol", "protocol", "rejected", "rejected"])
+        root = self.cfg.state_root / "attempts/ZIP-7873/001"
+        self.assertIn("Naming/RescuedExceptionsVariableName", (root / "4/feedback.md").read_text())
+        self.assertIn("NestedIterators", (root / "feedback.md").read_text())
+        self.assertFalse((self.cfg.ticket_dir("ZIP-7873") / "bad-guards.md").exists())
+
     def test_premium_contract_complaint_is_environment_and_flagged_for_repair(self):
         """ZIP-7872/005 x3: Terra reported STATUS: blocked / REASON: stale-todo -- the AC was unsatisfiable. That is
         evidence about the plan: no rung consumed, complaint recorded for the task-writer, ticket pauses."""

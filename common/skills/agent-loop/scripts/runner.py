@@ -99,17 +99,29 @@ def _harden_lint_cmd(cmd: str) -> str:
     return _re.sub(r"(?:(?<=^)|(?<=[\s;&|]))(rubocop|reek)(?=\s)", fix, cmd)
 
 
-def _is_rails_prepare(cmd: str) -> bool:
+def _verification_argv(cmd: str) -> list[str]:
     import shlex
     try:
         argv = shlex.split(cmd)
     except ValueError:
-        return False
+        return []
     while argv and contracts.ENV_PREFIX.match(argv[0]):
         argv.pop(0)
     while argv and argv[0] == "bin/agent_run":
         argv.pop(0)
-    return argv == ["bin/wt", "prepare", "--for", "rails"]
+    return argv
+
+
+def _is_rails_prepare(cmd: str) -> bool:
+    return _verification_argv(cmd) == ["bin/wt", "prepare", "--for", "rails"]
+
+
+def _is_ruby_lint(cmd: str) -> bool:
+    argv = _verification_argv(cmd)
+    if argv[:2] == ["bundle", "exec"]:
+        argv = argv[2:]
+    # In a compound command the failing clause may be a planner-authored guard instead.
+    return "&&" not in cmd and bool(argv and argv[0] in ("rubocop", "reek", "bin/rubocop", "bin/reek"))
 
 
 def vs_out_tail(attempt_dir, idx: int, n: int = 1200) -> str:
@@ -449,7 +461,16 @@ class Runner:
                 # clears it), and the loop continues so the ladder still advances on this
                 # attempt's already-classified outcome.
                 try:
-                    ladder.append_feedback(task_root, n, reason)
+                    feedback = reason
+                    if reason.startswith(f"repository check failed on task {task.id}:"):
+                        # Give the next worker the findings, but keep log text out of lifecycle routing.
+                        idx = rec.stages[-1]["idx"]
+                        for ext in ("out", "err"):
+                            try:
+                                feedback += "\n" + attempt.safe_read(rec.path / f"verify-{idx}.{ext}")[-1200:]
+                            except (OSError, UnicodeDecodeError, attempt.UnsafePath):
+                                pass  # the rejection stands even without its diagnostic
+                    ladder.append_feedback(task_root, n, feedback)
                 except attempt.UnsafePath as e:
                     print(f"task {task.id}: unsafe feedback.md, skipping feedback append for "
                           f"attempt {n}: {e}", file=sys.stderr)
@@ -775,13 +796,16 @@ class Runner:
                     # Then the failure is independent of the worker's change (a wrong or environment-
                     # bound guard). The rung is not consumed and the manifest is flagged for repair.
                     import guards
-                    attempt_out = vs_out_tail(rec.path, i) or ""
-                    who = (guards.attribute_rejection(task, cmd, wt, rec.base_tree, attempt_out)
+                    who = (guards.attribute_rejection(task, cmd, wt, rec.base_tree, vs_out_tail(rec.path, i))
                            if i < len(task.verification_commands) else "worker")
                     if who == "guard":
                         verify_outcome = "environment"
                         verify_reason = f"guard failed on the BASE tree too (independent of the work): {cmd}"
                         self._flag_bad_guard(t, task, cmd, (vs_out_tail(rec.path, i)))
+                    elif i >= len(task.verification_commands) or _is_ruby_lint(cmd):
+                        # A premium pass is a handoff for verification, not evidence against repo lint
+                        # or a runner-added hook. Neither is fixed by deleting a manifest guard.
+                        verify_outcome, verify_reason = "rejected", f"repository check failed on task {task.id}: {cmd}"
                     else:
                         verify_outcome, verify_reason = "rejected", f"verification failed: {cmd}"
                     break

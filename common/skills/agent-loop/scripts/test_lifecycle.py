@@ -1680,6 +1680,26 @@ after = ["001"]
         self.assertEqual(resumed.state, "implement")
         self.assertEqual(ladder.since_reset(resumed.attempts["ZIP-7873/001"]), [])     # a rung is left: implement runs a worker
 
+    def test_spent_repository_check_replans_the_work_instead_of_repairing_the_runner(self):
+        import heal
+        key = "ZIP-7873"; tdir = self.cfg.ticket_dir(key)
+        reason = "repository check failed on task 001: bin/agent_run bundle exec reek --config tier-3.yml --force-exclusion app/a.rb"
+        history = self.attempt_entries("protocol", "protocol", "rejected", "rejected")
+        feedback = self.cfg.state_root / "attempts/ZIP-7873/001/feedback.md"
+        feedback.parent.mkdir(parents=True); feedback.write_text("[19]:NestedIterators: load contains nested iterators")
+        state.save(tdir, state.Ticket(key=key, state="blocked", previous="implement", reason=reason,
+                                      worktree=str(self.wt), attempts={f"{key}/001": history}))
+        lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, key, self.wt, hopper_index=2)
+        resumed = state.load(tdir)
+        self.assertEqual(resumed.state, "plan")
+        self.assertEqual(resumed.attempts[f"{key}/001"], history)  # no fifth rung on the same contract
+        self.assertEqual(heal.history(tdir)[-1]["action"], "replan")
+        review = self.wt / "planning/zip-7873/plan-review.md"
+        self.assertEqual(lifecycle.plan_mod.review_verdict(review), "revise")
+        self.assertIn(str(feedback), review.read_text())
+        self.assertIn("NestedIterators", review.read_text())
+        self.assertFalse(self.notified)
+
     def test_a_block_with_rungs_left_keeps_its_resume_stage_contract(self):
         for label, entries in (("two rejections, then a premium owner block", self.attempt_entries("rejected", "rejected", "blocked")),
                                ("a ladder an earlier recovery already reset", self.attempt_entries("rejected", "rejected", "rejected", "rejected", "reset", "rejected", "blocked")),

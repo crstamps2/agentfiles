@@ -638,6 +638,29 @@ after = ["001"]
         r, steps, t = self.run_once()                       # git answers again: the ticket carries on
         self.assertEqual(r.calls, ["001", "002"])
 
+    def test_base_fetch_timeout_defers_task_dispatch_until_the_next_tick(self):
+        timeout = subprocess.TimeoutExpired(["git", "fetch", "-q", "origin", "main"], 300)
+        with patch.object(ci, "behind_base", side_effect=timeout):
+            r, steps, t = self.run_once()
+        self.assertEqual([s.wait for s in steps], [True])
+        self.assertEqual(t.state, "implement")
+        self.assertEqual(r.calls, [])
+        r, _, _ = self.run_once(max_steps=1)
+        self.assertEqual(r.calls, ["001"])
+
+    def test_base_fetch_timeout_defers_ci_verdict_until_the_next_tick(self):
+        tdir = self.cfg.ticket_dir("ZIP-7873")
+        state.save(tdir, state.Ticket(key="ZIP-7873", state="ready"))
+        (tdir / "ci.json").write_text('{"pr": 47888}')
+        timeout = subprocess.TimeoutExpired(["git", "fetch", "-q", "origin", "main"], 300)
+        with patch.object(ci, "behind_base", side_effect=timeout):
+            _, steps, t = self.run_once()
+        self.assertEqual([s.wait for s in steps], [True])
+        self.assertEqual(t.state, "ready")
+        self.assertEqual(self.marked, [])
+        self.run_once(max_steps=1)
+        self.assertEqual(self.marked, [47888])
+
     def test_a_timed_out_prepare_retry_waits_a_tick_instead_of_crashing_the_runner(self):
         """ZIP-8882: a stalled automatic worktree prepare must remain paused and retry next tick."""
         reason = "gates failed: yarn build rc=1"

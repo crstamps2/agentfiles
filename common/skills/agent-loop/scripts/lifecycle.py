@@ -541,7 +541,10 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         # Keep the ticket branch current BEFORE each task: guards on generated files (rubocop todo
         # lists, i18n normalization) and rebase-sensitive tests go stale as origin/main moves, and a
         # premium worker then rightly refuses to hand-edit generated output (ZIP-7872/005 x3).
-        behind = ci.behind_base(wt)
+        try:
+            behind = ci.behind_base(wt)
+        except subprocess.TimeoutExpired as exc:
+            return Step(key, t.state, "base fetch timed out", detail=str(exc), wait=True)
         if behind and _tree_clean(wt):
             err = _rebase_onto_main(cfg, key, wt)
             if err:
@@ -636,7 +639,11 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         cis = _load_json(_ci_state_path(cfg, key), {}); pr = cis.get("pr") or pr_number
         checks = ci.fetch_checks(pr, publish.REPO, wt)
         failure_text = _failure_text(checks, wt)
-        verdict = ci.classify(checks, behind=ci.behind_base(wt), attempts=cis.get("attempts", 0),
+        try:
+            behind = ci.behind_base(wt)
+        except subprocess.TimeoutExpired as exc:
+            return Step(key, t.state, "base fetch timed out", detail=str(exc), wait=True)
+        verdict = ci.classify(checks, behind=behind, attempts=cis.get("attempts", 0),
                               failure_text=failure_text, prior_actions=tuple(cis.get("actions", [])))
         cis.setdefault("actions", [])
         if verdict.action == "wait":

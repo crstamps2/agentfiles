@@ -136,9 +136,12 @@ def capture(base: str, component: str, out_dir: pathlib.Path, width=1280, height
             error = exception_summary(body)
             raise VisualGateError(f"{url} -> {code}" + (f" ({error[:240]})" if error else ""), detail=body)
         png = out_dir / f"{component}-{name}.png"
-        r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--ignore-certificate-errors",
-                            "--virtual-time-budget=8000", f"--window-size={width},{height}", f"--screenshot={png}", url],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        try:
+            r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--ignore-certificate-errors",
+                                "--virtual-time-budget=8000", f"--window-size={width},{height}", f"--screenshot={png}", url],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        except subprocess.TimeoutExpired as exc:
+            raise VisualGateError(f"verification timeout: Chrome screenshot for {url} exceeded {exc.timeout}s") from exc
         if not png.exists() or png.stat().st_size < 1000:
             raise VisualGateError(f"screenshot failed for {url}: {r.stderr.strip()[-300:]}")
         shots[name] = png

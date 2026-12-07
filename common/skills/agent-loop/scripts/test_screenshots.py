@@ -53,6 +53,21 @@ class PreviewPathTests(unittest.TestCase):
         self.assertIn("|`states`|![a](https://u/a)|", md); self.assertIn("gh-image upload unavailable", md)
 
 
+class CaptureTests(unittest.TestCase):
+    def test_chrome_timeout_is_a_retryable_gate_failure_even_with_a_prior_capture(self):
+        import pathlib, subprocess, tempfile
+        import heal
+        with tempfile.TemporaryDirectory() as d, patch.object(screenshots, "_get", return_value=(200, NAV)), \
+             patch.object(screenshots, "chrome_binary", return_value="chrome"), \
+             patch.object(screenshots.subprocess, "run", side_effect=subprocess.TimeoutExpired("chrome", 120)):
+            out = pathlib.Path(d)
+            (out / "well-playground.png").write_bytes(b"x" * 2000)
+            with self.assertRaises(screenshots.VisualGateError) as cm:
+                screenshots.capture("https://x", "well", out)
+        self.assertIn("https://x/lookbook/preview/zui/well/playground", str(cm.exception))
+        self.assertEqual(heal.policy(f"visual gate failed: {cm.exception}")[0], "retry")
+
+
 if __name__ == "__main__":
     unittest.main()
 

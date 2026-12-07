@@ -41,6 +41,12 @@ class PreviewPathTests(unittest.TestCase):
             self.assertEqual(screenshots.preview_path("https://x", "well"), "zui/well")
             self.assertEqual(screenshots.scenarios("https://x", "nav_link"), ["states", "variants"])
 
+    def test_a_declared_preview_matches_only_its_full_nav_path(self):
+        with patch.object(screenshots, "_get", return_value=(200, NAV)):
+            self.assertEqual(screenshots.preview_path("https://x", "zui/nav/nav_link"), "zui/nav/nav_link")
+            with self.assertRaises(screenshots.VisualGateError):
+                screenshots.preview_path("https://x", "zui/nav_link")
+
     def test_missing_preview_names_what_exists(self):
         with patch.object(screenshots, "_get", return_value=(200, NAV)), self.assertRaises(screenshots.VisualGateError) as cm:
             screenshots.preview_path("https://x", "stepper")
@@ -114,6 +120,24 @@ class EnsureDevServerTests(unittest.TestCase):
              patch("time.sleep"):
             screenshots.ensure_dev_server("/wt/zip-x")
         self.assertIn("bin/wt dev --start", cmds)
+
+    def test_a_registered_preview_missing_a_declared_scenario_restarts_once(self):
+        import pathlib, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            wt = pathlib.Path(d)
+            preview = wt / "app/views/components/previews/zui/commentable_preview.rb"
+            preview.parent.mkdir(parents=True); preview.touch()
+            old = '<a href="/lookbook/inspect/zui/commentable/playground">p</a>'
+            new = old + '<a href="/lookbook/inspect/zui/commentable/standalone">s</a>'
+            registry = {"nav": old}
+            def restart(cmd, **kwargs):
+                self.assertEqual(cmd[-1], "bin/wt dev --restart")
+                registry["nav"] = new
+            with patch.object(screenshots, "_get", side_effect=lambda url: (200, registry["nav"])), \
+                 patch.object(screenshots.subprocess, "run", side_effect=restart) as run:
+                base = screenshots.ensure_dev_server(wt, "zui/commentable", {"standalone"})
+                self.assertEqual(screenshots.scenarios(base, "zui/commentable"), ["playground", "standalone"])
+                run.assert_called_once()
 
     def test_a_stale_200_nav_with_an_existing_preview_restarts_the_server(self):
         import pathlib, tempfile

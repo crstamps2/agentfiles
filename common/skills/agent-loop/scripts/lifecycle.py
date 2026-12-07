@@ -594,8 +594,8 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         # Committed work AND anything still in the tree: linting only `origin/main...HEAD` let an
         # uncommitted file reach the pre-commit hook unlinted, and publish died on the hook instead
         # (ZIP-7875: Rails/FindEach + Metrics/AbcSize in a system test, found only at commit time).
-        changed = sorted(set(
-            _sh(["git", "diff", "--name-only", "origin/main...HEAD", "--", "*.rb"], wt, 60).stdout.split()
+        branch_rb = _sh(["git", "diff", "--name-only", "origin/main...HEAD", "--", "*.rb"], wt, 60).stdout.split()
+        changed = sorted(set(branch_rb
             + _sh(["git", "diff", "--name-only", "HEAD", "--", "*.rb"], wt, 60).stdout.split()
             + _sh(["git", "ls-files", "--others", "--exclude-standard", "--", "*.rb"], wt, 60).stdout.split()))
         # --force-exclusion: honour AllCops Exclude (e.g. linters/**) exactly as CI and lefthook do;
@@ -606,11 +606,14 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         if not ok:
             return _pause_step(cfg, t, "gates", f"gates failed: rails test rc={r1.returncode}" + (f", rubocop rc={r2.returncode}" if r2 else ""))
         tasks = contracts.load_tasks(_manifest_path(wt, key)) if _manifest_path(wt, key).exists() else []
-        component = _component_name(wt)
+        visual_files = {p for task in tasks if task.visual for p in task.allowed_files}
+        component, required = screenshots.changed_preview(visual_files, branch_rb)
+        component = component or _component_name(wt)
         if any(x.visual for x in tasks) and component:
             try:
-                base = screenshots.ensure_dev_server(wt, component)
+                base = screenshots.ensure_dev_server(wt, component, required)
                 shots = screenshots.capture(base, component, tdir / "screenshots" / _head(wt)[:10])
+                screenshots.require_scenarios(component, required, shots)
                 (tdir / "screenshots.json").write_text(json.dumps({k: str(v) for k, v in shots.items()}))
             except screenshots.VisualGateError as e:
                 if e.detail:

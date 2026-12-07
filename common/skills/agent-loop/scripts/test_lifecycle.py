@@ -1105,6 +1105,34 @@ after = ["001"]
         self.assertIn("|Scenario|AFTER|", body); self.assertNotIn("planning/", body)
         import prbody; self.assertEqual(prbody.lint(body), [])
 
+    def test_visual_gate_captures_the_preview_owned_by_the_visual_task(self):
+        preview = "app/views/components/previews/zui/commentable_preview.rb"
+        template = "app/views/components/previews/zui/commentable_preview/standalone.html.slim"
+        manifest = self.wt / "planning/zip-7873/tasks.toml"
+        manifest.write_text(MANIFEST.replace('allowed_files = ["app/b.rb"]',
+                                             f'visual = true\nallowed_files = ["{preview}", "{template}"]'))
+        for path in (preview, template):
+            (self.wt / path).parent.mkdir(parents=True, exist_ok=True); (self.wt / path).touch()
+        tdir = self.cfg.ticket_dir("ZIP-7873")
+        playground = '<a href="/lookbook/inspect/zui/commentable/playground">p</a>'
+        standalone = '<a href="/lookbook/inspect/zui/commentable/standalone">s</a>'
+        def capture(base, component, out):
+            return {name: out / f"{name}.png" for name in lifecycle.screenshots.scenarios(base, component)}
+        def gate(nav):
+            state.save(tdir, state.Ticket(key="ZIP-7873", state="gates", previous="implement"))
+            with patch.object(lifecycle, "_component_name", return_value="comment_list"), \
+                 patch.object(lifecycle, "_sh", side_effect=lambda cmd, cwd, timeout: subprocess.CompletedProcess(
+                     cmd, 0, preview if "origin/main...HEAD" in cmd else "", "")), \
+                 patch.object(lifecycle.screenshots, "_get", return_value=(200, nav)), \
+                 patch.object(lifecycle.screenshots, "capture", side_effect=capture):
+                return self.run_once(max_steps=1)[2]
+        ticket = gate(playground + standalone)
+        self.assertEqual(ticket.state, "draft-pr", ticket.reason)
+        self.assertEqual(set(json.loads((tdir / "screenshots.json").read_text())), {"playground", "standalone"})
+        ticket = gate(playground)
+        self.assertNotEqual(ticket.state, "draft-pr")
+        self.assertIn("standalone", ticket.reason)
+
     def test_visual_gate_failure_pauses(self):
         p = self.wt / "planning" / "zip-7873" / "tasks.toml"; p.write_text(MANIFEST.replace('slug = "b"', 'slug = "b"\nvisual = true'))
         with patch.object(lifecycle.screenshots, "capture", side_effect=lifecycle.screenshots.VisualGateError("preview 500")):

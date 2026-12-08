@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null; session?: string };
-type Run = (action: string, ctx: ExtensionContext) => Promise<Ownership>;
+type Run = (action: string, ctx: ExtensionContext, extra?: string[]) => Promise<Ownership>;
 type Request = { eligible: boolean; ticket?: string; approval?: Promise<boolean> };
 
 // Orca's marker identifies the transport, not the author. A generic RPC client must
@@ -47,6 +47,14 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 		return claimed.ticket === request.ticket && owns(ctx, claimed);
 	}
 
+	async function transfer(ctx: ExtensionContext, request: Request, state: Ownership) {
+		if (!state.ticket || typeof state.session !== "string") return false;
+		const yes = await confirm(ctx, `Move foreground control of ${state.ticket} to this chat?`, "Another session holds this workspace. Finish any work still running there before choosing Yes. This chat will own future tool calls; the ticket stays outside automation.");
+		if (!yes || current !== request) return false;
+		const moved = await run("transfer", ctx, ["--ticket", state.ticket, "--from-session", state.session]);
+		return current === request && moved.ticket === state.ticket && owns(ctx, moved);
+	}
+
 	async function guard(ctx: ExtensionContext, tool: string) {
 		const request = current;
 		try {
@@ -56,10 +64,10 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			if (!state.ticket) return NO_WORK;
 			request.ticket = state.ticket;
 			if (state.mode !== "yielding" && readOnly(pi, tool)) return;
-			if (!request.eligible || (state.mode !== "autonomous" && !owns(ctx, state))) return NO_WORK;
+			if (!request.eligible || (state.mode !== "autonomous" && state.mode !== "interactive" && !owns(ctx, state))) return NO_WORK;
 			// Share the current turn's host check or dialog. Durable authority is the
 			// runner's ownership record, not a cached Yes carried across turns.
-			request.approval ??= owns(ctx, state) ? verifiedHost(ctx) : authorize(ctx, request, tool);
+			request.approval ??= owns(ctx, state) ? verifiedHost(ctx) : state.mode === "interactive" ? transfer(ctx, request, state) : authorize(ctx, request, tool);
 			if (!await request.approval || request !== current) return NO_WORK;
 			const check = await run("check", ctx);
 			if (current !== request || check.ticket !== request.ticket || !owns(ctx, check)) return NO_WORK;

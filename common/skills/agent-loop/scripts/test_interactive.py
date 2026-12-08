@@ -260,6 +260,18 @@ class InteractiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             interactive.return_to_loop(self.cfg, wt, session="old")
 
+    def test_transfer_moves_only_the_confirmed_settled_owner(self):
+        import runner
+        wt = self.worktrees["ZIP-3"]
+        mod = self.module()
+        mod.enter(self.cfg, wt, session="old", supervisor=self.supervisor)
+        args = ["--config", str(pathlib.Path(self.tmp.name) / "hopper.toml"), "interactive", "transfer",
+                "--worktree", str(wt), "--ticket", "ZIP-3", "--session", "new", "--from-session", "old"]
+        self.assertEqual(runner.main(args), 0)
+        self.assertEqual(mod.status(self.cfg, wt)["session"], "new")
+        self.assertEqual(runner.main(args), 2)
+        self.assertEqual(mod.enter(self.cfg, wt, session="old", claim=False)["mode"], "other-session")
+
     def test_cli_can_explicitly_return_a_workspace_claimed_by_a_pi_session(self):
         import runner
         args = ["--config", str(pathlib.Path(self.tmp.name) / "hopper.toml"), "interactive"]

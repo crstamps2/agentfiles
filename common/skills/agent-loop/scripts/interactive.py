@@ -123,6 +123,29 @@ def enter(cfg, worktree, *, supervisor=None, session="", claim=True):
         return _settle_locked(cfg, key, supervisor)
 
 
+def transfer(cfg, worktree, key, previous, session):
+    """Move a settled foreground claim without queueing or re-running handoff."""
+    if not key or not session or previous is None or previous == session or _ticket(cfg, worktree) != key:
+        raise ValueError("foreground transfer identity mismatch")
+    with cohort._lease(cfg, respect_pid_owner=True) as acquired:
+        if not acquired:
+            raise ValueError("ownership controller busy; nothing transferred")
+        lease = locks.Lease(cfg.state_root / "locks" / f"runner-{key.lower()}", "foreground-transfer")
+        if not lease.acquire(hold=True, respect_pid_owner=True):
+            raise ValueError("ticket writer busy; nothing transferred")
+        try:
+            tdir = cfg.ticket_dir(key)
+            record = _read(tdir)
+            if (_ticket(cfg, worktree) != key or record.get("ticket") != key
+                    or record["mode"] != "interactive" or record.get("session") != previous):
+                raise ValueError("foreground owner changed; nothing transferred")
+            record["session"] = session
+            _write(tdir, record)
+            return record
+        finally:
+            lease.release()
+
+
 def return_to_loop(cfg, worktree, *, session=None):
     key = _ticket(cfg, worktree)
     if not key:

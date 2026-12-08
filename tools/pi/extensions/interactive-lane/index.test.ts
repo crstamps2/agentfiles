@@ -158,6 +158,7 @@ function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true
 		if (args[0] === "-I") return { code: verified ? 0 : 1, killed: false, stdout: "", stderr: "" };
 		const action = args[2];
 		if (action === "enter") mode = "yielding";
+		if (action === "transfer" && args.includes("--from-session") && args.includes(owner)) owner = "session-a";
 		if (action === "return") mode = "autonomous";
 		if (action === "check") checks++;
 		if (args[1] === "watch" || args[1] === "supervise") return { code: 0, killed: false, stderr: "", stdout: "fixture snapshot" };
@@ -231,8 +232,23 @@ test("native chat confirms once per ownership period and asks again after an exp
 	assert.equal(h.calls.filter(a => a[2] === "enter").length, 2);
 });
 
-test("a native ownership record does not authorize other sessions, unverified hosts, or wakes", async t => {
+test("a verified chat can approve moving an existing foreground ticket into this session", async t => {
 	const h = chat(t);
+	h.yieldWriter(); h.setOwner("old-session");
+	await h.emit("input", { source: "rpc", text: "Inspect ZIP-3" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal(await h.emit("tool_call", { toolName: "tool_search" }), undefined);
+	assert.equal(h.dialogs(), 1);
+	assert.equal(h.calls.filter(a => a[2] === "transfer" && a.includes("old-session")).length, 1);
+	await h.emit("agent_settled");
+	await h.emit("input", { source: "rpc", text: "Now fix it" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	assert.equal(h.dialogs(), 1);
+});
+
+test("a native ownership record does not authorize other sessions, unverified hosts, or wakes", async t => {
+	const h = chat(t, false);
 	h.yieldWriter();
 	h.setOwner("session-b");
 	await h.emit("input", { source: "rpc", text: "Edit this" });
@@ -248,7 +264,8 @@ test("a native ownership record does not authorize other sessions, unverified ho
 	await h.emit("input", { source: "rpc", text: "Edit this" });
 	await h.emit("before_agent_start", { messageType: "user" });
 	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
-	assert.equal(h.dialogs(), 0);
+	assert.equal(h.dialogs(), 1, "only the verified direct request offered a transfer");
+	assert.ok(!h.calls.some(a => a[2] === "transfer"));
 	assert.equal(h.checks(), 0);
 	assert.ok(!h.calls.some(a => a[2] === "enter"));
 });

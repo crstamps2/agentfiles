@@ -923,9 +923,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="agent-loop"); ap.add_argument("--config", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True); sub.add_parser("status")
     it = sub.add_parser("interactive", help="foreground Pi ownership, outside the autonomous cohort limit")
-    it.add_argument("action", choices=["enter", "check", "status", "return"])
+    it.add_argument("action", choices=["enter", "check", "status", "return", "transfer"])
     it.add_argument("--worktree", required=True)
     it.add_argument("--session", default=None)
+    it.add_argument("--from-session")
+    it.add_argument("--ticket")
     wa_adopt = sub.add_parser("workspace-adopt", help="verify and enroll an existing local Orca terminal; no launch or ownership transfer")
     wa_adopt.add_argument("--ticket", required=True)
     wa_adopt.add_argument("--backend", choices=["orca"], required=True)
@@ -1012,6 +1014,8 @@ def main(argv=None) -> int:
         try:
             if a.action in ("enter", "check"):
                 result = interactive.enter(cfg, a.worktree, session=a.session or "", claim=a.action == "enter")
+            elif a.action == "transfer":
+                result = interactive.transfer(cfg, a.worktree, a.ticket, a.from_session, a.session)
             elif a.action == "return":
                 result = interactive.return_to_loop(cfg, a.worktree, session=a.session)
             else:

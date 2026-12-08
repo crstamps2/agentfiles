@@ -22,8 +22,8 @@ export default function (pi: ExtensionAPI) {
 	let failure = "";
 	let checking: Promise<Ownership> | undefined;
 
-	async function run(action: string, ctx: ExtensionContext): Promise<Ownership> {
-		const args = [RUNNER, "interactive", action, "--worktree", ctx.cwd, "--session", ctx.sessionManager.getSessionId()];
+	async function run(action: string, ctx: ExtensionContext, extra: string[] = []): Promise<Ownership> {
+		const args = [RUNNER, "interactive", action, "--worktree", ctx.cwd, "--session", ctx.sessionManager.getSessionId(), ...extra];
 		// Cleanup can restore an interrupted attempt. Pi's exec timeout kills only the helper,
 		// not its git descendants, so never abandon a mutating handoff on a UI timeout.
 		// A retained conversation can outlive its worktree. The controller runs from its

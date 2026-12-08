@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 export type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null; session?: string };
 type Run = (action: string, ctx: ExtensionContext, extra?: string[]) => Promise<Ownership>;
-type Request = { eligible: boolean; ticket?: string; approval?: Promise<boolean> };
+type Request = { eligible: boolean; continuation?: boolean; ticket?: string; approval?: Promise<boolean> };
 
 // Orca's marker identifies the transport, not the author. A generic RPC client must
 // not be able to grant its own handoff by answering an extension UI request.
@@ -22,7 +22,7 @@ function readOnly(pi: ExtensionAPI, tool: string) {
 
 export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: string) {
 	let current: Request = { eligible: false };
-	function start(eligible: boolean) { current = { eligible }; return current; }
+	function start(eligible: boolean, resumeTicket?: string) { current = { eligible, ticket: resumeTicket, continuation: !!resumeTicket }; return current; }
 	async function verifiedHost(ctx: ExtensionContext) {
 		if (!isChat(ctx) || !ctx.hasUI) return false;
 		const parent = await pi.exec(python, ["-I", "-c", VERIFY_PARENT, String(process.ppid)], { cwd: root, timeout: 5000 });
@@ -64,7 +64,8 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			if (!state.ticket) return NO_WORK;
 			request.ticket = state.ticket;
 			if (state.mode !== "yielding" && readOnly(pi, tool)) return;
-			if (!request.eligible || (state.mode !== "autonomous" && state.mode !== "interactive" && !owns(ctx, state))) return NO_WORK;
+			if (request.continuation && (!owns(ctx, state) || state.mode !== "interactive")) return NO_WORK;
+			if ((!request.eligible && !request.continuation) || (state.mode !== "autonomous" && state.mode !== "interactive" && !owns(ctx, state))) return NO_WORK;
 			// Share the current turn's host check or dialog. Durable authority is the
 			// runner's ownership record, not a cached Yes carried across turns.
 			request.approval ??= owns(ctx, state) ? verifiedHost(ctx) : state.mode === "interactive" ? transfer(ctx, request, state) : authorize(ctx, request, tool);
@@ -75,5 +76,5 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			return `${state.ticket}: foreground tools must wait for the same-worktree writer to yield. Respond in chat; do not poll.`;
 		} catch (error) { return `Cannot verify workspace ownership: ${String(error)}. Respond in chat without running this tool.`; }
 	}
-	return { guard, start, confirm, reset() { start(false); }, messageBoundary() { if (current.approval) start(false); } };
+	return { guard, start, confirm, request: () => current, reset() { start(false); }, messageBoundary() { if (current.approval) start(false); } };
 }

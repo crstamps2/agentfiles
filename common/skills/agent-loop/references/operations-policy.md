@@ -52,7 +52,10 @@ startup, extension wakes, raw RPC input, headless processes, and automated input
 Native Orca Pi Chat can answer questions without ownership. An affirmative handoff dialog in
 the verified host takes foreground control for that worktree and chat session. A chat prompt alone
 cannot take control. Later direct user requests in the same verified, owning chat reuse the native
-ownership record without another dialog; automated input and other sessions cannot reuse it. If another
+ownership record without another dialog; unrelated automated input and other sessions cannot reuse it. A one-shot pi-loop monitor completion
+can continue the same foreground request if this runtime recorded its authorized launch and both
+the monitor and callback IDs match. It must recheck the owning chat and ticket and cannot claim or
+transfer control. A new user instruction, reload, or explicit return invalidates outstanding callbacks. If another
 session owns a settled foreground ticket, a direct request in a verified Orca chat can offer a separate
 transfer dialog. Finish any in-flight work in the previous session before approving. Transfer changes
 only the session owner of that same ticket; it does not return the ticket to automation. If the

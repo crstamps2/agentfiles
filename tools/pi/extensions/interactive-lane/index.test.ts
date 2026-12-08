@@ -260,6 +260,77 @@ test("a verified chat can approve moving an existing foreground ticket into this
 	assert.equal(h.dialogs(), 1);
 });
 
+async function launchMonitor(h: ReturnType<typeof chat>, id = "call-3") {
+	const event = { toolName: "MonitorCreate", toolCallId: id, input: { onDone: "Inspect verification and continue" } };
+	assert.equal(await h.emit("tool_call", event), undefined);
+	await h.emit("tool_result", { ...event, isError: false, details: { kind: "monitor", action: "create", tone: "success" },
+		content: [{ type: "text", text: "Monitor #3 started: verify\nProgress: MonitorList shows the live output tail; monitor:output is rate-limited (monitorId: 3)\nInactivity timeout: 300s\nCompletion wake loop #8: fires when the monitor completes — no polling needed" }] });
+}
+
+const callback = { role: "custom", customType: "pi-loop", content: "Job finished", details: {
+	loopId: "8", recurring: false, persistent: false, trigger: { type: "event", source: "monitor:done", filter: '{"monitorId":"3"}' }
+} };
+
+async function advance(h: ReturnType<typeof chat>, message = callback) {
+	await h.emit("before_agent_start", { messageType: "custom", message });
+	await h.emit("message_start", { message });
+}
+
+async function startMonitor(h: ReturnType<typeof chat>) {
+	h.yieldWriter();
+	await h.emit("input", { source: "rpc", text: "Verify and fix" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	await launchMonitor(h);
+	await h.emit("agent_settled");
+}
+
+test("an owning chat continues once on its own monitor completion, not on a status or unrelated wake", async t => {
+	const h = chat(t);
+	await startMonitor(h);
+	for (const details of [{ ...callback.details, loopId: "6" }, { ...callback.details, recurring: true },
+		{ ...callback.details, trigger: { ...callback.details.trigger, filter: '{"monitorId":"7"}' } },
+		{ ...callback.details, trigger: { ...callback.details.trigger, source: "monitor:started" } }]) {
+		await advance(h, { ...callback, details });
+		assert.equal((await h.emit("tool_call", { toolName: "bash" }))?.block, true);
+	}
+	await advance(h);
+	assert.equal(await h.emit("tool_call", { toolName: "MonitorList" }), undefined);
+	assert.equal(await h.emit("tool_call", { toolName: "bash" }), undefined);
+	await h.emit("agent_settled");
+	await advance(h);
+	assert.equal((await h.emit("tool_call", { toolName: "bash" }))?.block, true);
+	assert.equal(h.dialogs(), 0);
+});
+
+test("a verified completion can schedule the next step, but reload drops outstanding receipts", async t => {
+	const h = chat(t);
+	await startMonitor(h);
+	await advance(h);
+	await launchMonitor(h, "retry");
+	await h.emit("agent_settled");
+	await advance(h);
+	assert.equal(await h.emit("tool_call", { toolName: "bash" }), undefined);
+	await launchMonitor(h, "next");
+	await h.emit("session_shutdown");
+	await h.emit("session_start");
+	await advance(h);
+	assert.equal((await h.emit("tool_call", { toolName: "bash" }))?.block, true);
+	assert.equal(h.dialogs(), 0);
+});
+
+test("a completion cannot transfer, reclaim, or ignore a newer user instruction", async t => {
+	const h = chat(t);
+	for (const invalidate of [() => h.setOwner("other"), () => h.emit("input", { source: "rpc", text: "stop" }), () => h.commands.get("agent-loop-auto").handler("", h.ctx)]) {
+		h.setOwner("session-a");
+		await startMonitor(h);
+		await invalidate();
+		await advance(h);
+		assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	}
+	assert.equal(h.dialogs(), 1, "only explicit return may show a dialog");
+	assert.ok(!h.calls.some(a => a.includes("enter") || a.includes("transfer")));
+});
+
 test("a native ownership record does not authorize other sessions, unverified hosts, or wakes", async t => {
 	const h = chat(t, false);
 	h.yieldWriter();

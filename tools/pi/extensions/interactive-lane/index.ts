@@ -150,6 +150,19 @@ export default function (pi: ExtensionAPI) {
 		if (reason) throw new Error(reason); // Pi blocks user_bash when its handler fails.
 	});
 
+	// Pi handles /reload in the terminal frontend; Orca's RPC picker lists extension commands.
+	if (process.env.ORCA_STRUCTURED_SESSION) pi.registerCommand("reload", {
+		description: "Reload this Pi chat’s extensions without changing foreground ownership",
+		handler: async (_args, ctx) => {
+			if (!isChat(ctx)) return;
+			if (!ctx.isIdle()) {
+				ctx.ui.notify("Wait for this chat to finish, then run /reload.", "warning");
+				return;
+			}
+			await ctx.reload();
+		},
+	});
+
 	pi.registerCommand("agent-loop-auto", {
 		description: "Return this interactive workspace to the autonomous queue (normal cohort limit applies)",
 		handler: async (_args, ctx) => {

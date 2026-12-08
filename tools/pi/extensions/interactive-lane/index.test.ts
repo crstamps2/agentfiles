@@ -170,6 +170,19 @@ function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true
 		setOwner: (session: string) => { owner = session; }, unverify: () => { verified = false; } };
 }
 
+test("native slash reload refreshes an idle chat without an ownership action", async t => {
+	const h = chat(t);
+	const command = h.commands.get("reload");
+	assert.ok(command, "expose /reload to Orca's RPC command picker");
+	let reloads = 0;
+	const ctx = { ...h.ctx, isIdle: () => true, reload: async () => { reloads++; } };
+	await command.handler("", { ...ctx, isIdle: () => false });
+	assert.equal(reloads, 0);
+	await command.handler("", ctx);
+	assert.equal(reloads, 1);
+	assert.equal(h.calls.length, 0);
+});
+
 test("native chat answers and inspects without taking a managed ticket", async t => {
 	const h = chat(t);
 	await h.emit("input", { source: "rpc", text: "What is this code doing?" });

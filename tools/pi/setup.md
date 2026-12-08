@@ -299,12 +299,15 @@ $PI_DIR/extensions/interactive-lane  ->  $AF_REPO/tools/pi/extensions/interactiv
 A direct user message in a TUI pane takes foreground ownership of its tracked worktree, outside
 cohort capacity. In native Orca Pi Chat, questions and built-in read-only inspection do not
 claim the ticket. The first tool that can change a managed workspace asks for confirmation in
-chat. A **Yes** authorizes the current request, not future prompts; the runner still has to
-yield. If confirmation is declined or unavailable, conversation remains available. The macOS
+chat. A **Yes** authorizes later direct requests in that same chat while it owns the ticket;
+the runner still has to yield. If confirmation is declined or unavailable, conversation remains available. The macOS
 integration checks for Orca’s installed provider launcher before accepting a dialog reply.
 Coordinator startup, extension wakes, and raw RPC input never authorize a handoff.
 The workspace stays interactive across reloads and exits; `/agent-loop-auto` explicitly returns it
-to the background queue. Existing panes need `/reload` once after installing this extension.
+to the background queue. Native Orca chats with this extension expose `/reload` in their
+command picker. Use it while idle to refresh the same chat after an update. If an older
+chat says “No matching commands or skills,” open a new Pi Chat in the same workspace once;
+keep the old tab for its transcript. Terminal Pi has its own built-in `/reload`.
 If the launcher is absent, report this extension as skipped rather than installing a broken hook.
 If an existing `interactive-lane` extension is external or uncertain, leave it untouched, report
 it separately, and stop that entry for migration approval.

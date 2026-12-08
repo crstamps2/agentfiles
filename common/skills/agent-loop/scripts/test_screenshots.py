@@ -86,6 +86,27 @@ class EnsureDevServerTests(unittest.TestCase):
             base = screenshots.ensure_dev_server("/wt/zip-x")
         self.assertEqual(base, "https://admin.zip-x.test"); self.assertEqual(calls, ["bin/wt prepare --for rails"])
 
+    def test_a_stale_server_answering_500_after_prepare_is_restarted(self):
+        commands = []
+        def run(argv, **kwargs):
+            self.assertEqual(kwargs["cwd"], "/wt/zip-x")
+            commands.append(argv[-1])
+        def get(url):
+            self.assertEqual(url, "https://admin.zip-x.test/lookbook/")
+            return (200, NAV) if "bin/wt dev --restart" in commands else (500, "NameError in stale initializer")
+        with patch.object(screenshots, "_get", side_effect=get), \
+             patch.object(screenshots.subprocess, "run", side_effect=run), patch("time.sleep"):
+            base = screenshots.ensure_dev_server("/wt/zip-x")
+        self.assertEqual(base, "https://admin.zip-x.test")
+        self.assertEqual(commands, ["bin/wt prepare --for rails", "bin/wt dev --restart"])
+
+    def test_a_timed_out_restart_after_a_persistent_500_is_a_gate_timeout(self):
+        import subprocess
+        with patch.object(screenshots, "_get", return_value=(500, "boom")), patch("time.sleep"), \
+             patch.object(screenshots.subprocess, "run", side_effect=[None, subprocess.TimeoutExpired("restart", 900)]):
+            with self.assertRaisesRegex(screenshots.VisualGateError, "verification timeout"):
+                screenshots.ensure_dev_server("/wt/zip-x")
+
     def test_persistent_failure_raises(self):
         with patch.object(screenshots, "_get", return_value=(500, "boom")), patch.object(screenshots.subprocess, "run"), patch("time.sleep", lambda s: None):
             with self.assertRaises(screenshots.VisualGateError):

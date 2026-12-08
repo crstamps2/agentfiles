@@ -83,7 +83,13 @@ def ensure_dev_server(wt, component: str | None = None, required=frozenset()) ->
         if code in (0, 502, 503, 504):              # refused, or the puma-dev proxy reporting a stopped app
             subprocess.run(["bash", "-lc", "bin/wt dev --start"], cwd=str(wt), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
         import time
-        for _ in range(6):
+        for probe in range(6):
+            if probe == 3 and code == 500:
+                # Prepare cannot reload pre-rebase Rails initializers. Leave three probes for the restarted server.
+                try:
+                    subprocess.run(["bash", "-lc", "bin/wt dev --restart"], cwd=str(wt), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+                except subprocess.TimeoutExpired as exc:
+                    raise VisualGateError(f"verification timeout: restarting dev server for {base}/lookbook/") from exc
             code, body = _get(f"{base}/lookbook/")
             if code == 200:
                 break

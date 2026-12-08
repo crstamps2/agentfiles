@@ -278,6 +278,54 @@ after = ["001"]
         self.assertEqual(self.replies[0][0], 5)
         ledger = json.loads((self.cfg.ticket_dir("ZIP-7873") / "bot-ledger.json").read_text()); self.assertEqual(ledger["5"], "h5")
 
+    def test_bot_review_replans_a_missing_manifest_before_promising_a_fix(self):
+        tdir = self.bot_loop_ticket()
+        t = state.load(tdir)
+        t.attempts["ZIP-7873/901"] = [{"n": 1, "outcome": "accepted", "slug": "review-fix-1"}]
+        state.save(tdir, t)
+        manifest = self.wt / "planning/zip-7873/tasks.toml"; manifest.unlink()
+        self.comments = [{"kind": "inline", "id": 5, "path": "app/a.rb", "line": 3, "reply_to": None,
+                          "sha": "s", "body": "nil guard missing", "body_hash": "h5"}]
+        self.adjudication = {"decisions": [{"id": 5, "decision": "fix", "reply": "Adding the guard.", "task": {
+            "allowed_files": ["app/a.rb"], "verification_commands": ["true"], "summary": "Add nil guard"}}]}
+
+        self.run_once(max_steps=1)
+        self.assertEqual(self.replies, [])
+        self.assertEqual(botreview.load_ledger(tdir / "bot-ledger.json"), {})
+        self.assertNotIn("bot_rounds", json.loads((tdir / "ci.json").read_text()))
+        self.assertFalse(manifest.exists())  # a fix-only manifest would lose the original task gates
+        _r, _steps, t = self.run_once(max_steps=1)
+        self.assertEqual(t.state, "plan")
+        manifest.write_text(MANIFEST)
+        manifest.with_name("plan-review.md").write_text("VERDICT: approve\n")
+        r, _steps, t = self.run_once(outcomes=("accepted", "accepted", "rejected"))
+        self.assertEqual(r.calls, ["001", "002", "902"])  # 901's old acceptance cannot satisfy the new promise
+
+    def test_interrupted_review_append_requeues_the_promised_task_without_reposting(self):
+        tdir = self.bot_loop_ticket()
+        manifest = self.wt / "planning/zip-7873/tasks.toml"
+        self.comments = [{"kind": "inline", "id": 5, "path": "app/a.rb", "line": 3, "reply_to": None,
+                          "sha": "s", "body": "nil guard missing", "body_hash": "h5"}]
+        self.adjudication = {"decisions": [{"id": 5, "decision": "fix", "reply": "Adding the guard.", "task": {
+            "allowed_files": ["app/a.rb"], "verification_commands": ["true"], "summary": "Add nil guard"}}]}
+        with patch.object(lifecycle.botreview, "reply", side_effect=lambda *args: manifest.unlink()):
+            self.run_once(max_steps=1)
+        self.assertEqual(botreview.load_ledger(tdir / "bot-ledger.json"), {"5": "h5"})
+        self.assertEqual(json.loads((tdir / "pending-fixes.json").read_text()), {"5": ""})
+        _r, _steps, t = self.run_once(max_steps=1)
+        self.assertEqual(t.state, "plan")
+
+        manifest.write_text(MANIFEST)
+        manifest.with_name("plan-review.md").write_text("VERDICT: approve\n")
+        r, _steps, t = self.run_once(outcomes=("accepted", "accepted", "rejected"))
+        self.assertEqual(r.calls, ["001", "002", "901"])
+        self.assertEqual(t.state, "implement")
+        self.assertEqual(json.loads((tdir / "pending-fixes.json").read_text()), {"5": "901"})
+        tasks = lifecycle.contracts.load_tasks(self.wt / "planning/zip-7873/tasks.toml")
+        self.assertEqual((tasks[-1].id, tasks[-1].summary), ("901", "Add nil guard"))
+        self.assertEqual(self.replies, [])
+        self.assertEqual(json.loads((tdir / "ci.json").read_text())["bot_rounds"], 1)
+
     def test_a_fix_task_the_schema_rejects_goes_back_to_the_adjudicator_before_any_reply(self):
         """ZIP-4281 round 1: the adjudicator's fix task used `ruby -e`, the schema rejected it after the
         reply loop, and every re-adjudication produced the same task until heal gave up (4 recurrences)."""

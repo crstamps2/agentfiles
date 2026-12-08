@@ -698,7 +698,16 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         t = state.transition(t, "implement", reason=f"ci-fix {fix['id']} queued"); _save(cfg, t)
         return Step(key, "ready", "CI code failure -> fix task queued", detail=fix["id"])
 
-    if t.state == "bot-loop":
+    if t.state == "human-gate-1":
+        pr = _load_json(_ci_state_path(cfg, key), {}).get("pr")
+        _notify_once(tdir, key, f"{key} ready for review", f"PR #{pr}" if pr else "at Human Gate 1")
+        return Step(key, "human-gate-1", "waiting for Cody", wait=True)
+    if t.state != "bot-loop":
+        return Step(key, t.state, "no handler", wait=True)
+
+    manifest = _manifest_path(wt, key)
+    missing_manifest = "plan failed: missing task manifest for bot review"
+    try:
         cis = _load_json(_ci_state_path(cfg, key), {}); pr = cis.get("pr") or pr_number
         checks = ci.fetch_checks(pr, publish.REPO, wt)
         if ci.pr_mergeable(pr, wt) == "CONFLICTING":
@@ -726,6 +735,16 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                     seen_comments[str(c["id"])] = c["body_hash"]
             botreview.save_ledger(ledger_p, seen_comments)
             todo = botreview.unhandled(comments, seen_comments)
+        promised = _load_json(tdir / "pending-fixes.json", {})
+        if (todo or promised) and not manifest.is_file():
+            return _pause_step(cfg, t, "bot-loop", missing_manifest)
+        unbound = {c["id"] for c in comments if c["reply_to"] is None and promised.get(str(c["id"])) == ""
+                   and seen_comments.get(str(c["id"])) == c["body_hash"]}
+        if unbound:
+            queued = _requeue_promised_fixes(cfg, key, manifest, cis.get("bot_rounds", 0), unbound, t.attempts)
+            if queued:
+                t = state.transition(t, "implement", reason=f"{queued} promised review fix task(s) queued"); _save(cfg, t)
+                return Step(key, "bot-loop", t.reason)
         if not todo:
             rounds = cis.get("bot_rounds", 0)
             if rounds == 0 and not comments:
@@ -776,7 +795,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                 unpostable = [d.get("id") for d in cand
                               if botreview.workflow_vocabulary(d.get("reply") or "")
                               or any(p in (d.get("reply") or "").lower() for p in botreview.PLATITUDES)]
-                bad_tasks = _fix_task_violations(_manifest_path(wt, key), cand)
+                bad_tasks = _fix_task_violations(manifest, cand, t.attempts)
                 if unpostable:
                     print(f"{key}: discarding cached adjudication; replies for {unpostable} cannot be posted", flush=True)
                 elif bad_tasks:
@@ -808,7 +827,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
             # Fix tasks must pass the manifest schema BEFORE any reply promises them. A rejected task used
             # to surface after the replies, and every re-adjudication produced the same one (ZIP-4281).
             for n in range(1, ADJUDICATION_FIX_PASSES + 1):
-                viol = _fix_task_violations(_manifest_path(wt, key), decisions)
+                viol = _fix_task_violations(manifest, decisions, t.attempts)
                 if not viol:
                     break
                 fix_prompt = prompt + ("\n\n## Schema violations in your fix tasks (rewrite the tasks, keep the decisions)\n"
@@ -820,7 +839,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                 except RuntimeError as e:
                     return _pause_step(cfg, t, "bot-loop", f"adjudication unusable: {e}")
             else:
-                viol = _fix_task_violations(_manifest_path(wt, key), decisions)
+                viol = _fix_task_violations(manifest, decisions, t.attempts)
                 if viol:
                     return _pause_step(cfg, t, "bot-loop", f"adjudication unusable: fix tasks still violate the schema: {viol[:2]}")
         by_id = {c["id"]: c for c in todo}; fixes = []; questions = []
@@ -834,7 +853,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                 # Number from the MANIFEST, not a loop counter: a 9nn id already in the plan (an
                 # operator-queued follow-up, or a fix from an earlier round) collided and the whole
                 # batch was rejected as "duplicate id 901" (ZIP-7874, 2026-09-21).
-                ft = botreview.fix_task_from(d, int(_next_runner_task_id(_manifest_path(wt, key))) - 900 + len(fixes))
+                ft = botreview.fix_task_from(d, int(_next_runner_task_id(manifest, t.attempts)) - 900 + len(fixes))
                 if ft: fixes.append(ft)
             # Record the intent to reply BEFORE the POST and flush it immediately: a crash between a
             # successful POST and the end-of-batch save left the comment unhandled, so the next round
@@ -861,7 +880,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
             return _pause_step(cfg, t, "bot-loop", "reviewer questions need Cody: " + " | ".join(questions)[:600])
         if fixes:
             try:
-                for ft in fixes: _append_task(_manifest_path(wt, key), ft)
+                for ft in fixes: _append_task(manifest, ft)
             except ValueError as e:
                 # The replies for these comments PROMISED code. If the fix tasks cannot enter the
                 # manifest, un-answer them so the next round re-adjudicates and actually implements
@@ -882,12 +901,10 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
             t = state.transition(t, "implement", reason=f"{len(fixes)} review fix task(s) queued"); _save(cfg, t)
             return Step(key, "bot-loop", f"{len(fixes)} fix task(s) queued from review; back to implement")
         return Step(key, "bot-loop", f"{len(decisions)} comment(s) answered; none required code changes")
-
-    if t.state == "human-gate-1":
-        pr = _load_json(_ci_state_path(cfg, key), {}).get("pr")
-        _notify_once(tdir, key, f"{key} ready for review", f"PR #{pr}" if pr else "at Human Gate 1")
-        return Step(key, "human-gate-1", "waiting for Cody", wait=True)
-    return Step(key, t.state, "no handler", wait=True)
+    except FileNotFoundError as exc:
+        if exc.filename != str(manifest):
+            raise
+        return _pause_step(cfg, t, "bot-loop", missing_manifest)
 
 
 def run_once(cfg, runner, ctx, key: str, wt, *, hopper_index: int, max_steps: int = 12) -> list[Step]:
@@ -937,10 +954,10 @@ def _append_task(manifest: pathlib.Path, task: dict) -> None:
     """Appends and VALIDATES: a generated task that fails the schema would crash every later start
     (ZIP-7875: adjudicator fix tasks lacked --force-exclusion; the runner raised ManifestError on each
     launchd restart -- a crash loop no heal policy can see)."""
-    botreview.write_fix_manifest([task], manifest.with_name("_append.toml"))
-    body = manifest.with_name("_append.toml").read_text().split("\n", 1)[1]
-    before = manifest.read_text()
-    with open(manifest, "a") as f:
+    with manifest.open("r+") as f:
+        before = f.read()
+        botreview.write_fix_manifest([task], manifest.with_name("_append.toml"))
+        body = manifest.with_name("_append.toml").read_text().split("\n", 1)[1]
         f.write("\n" + body)
     manifest.with_name("_append.toml").unlink()
     _validate_or_revert(manifest, before)
@@ -1157,11 +1174,11 @@ ADJUDICATION_FIX_PASSES = 2
 GUARD_FIX_PASSES = 3
 
 
-def _fix_task_violations(manifest: pathlib.Path, decisions: list) -> list:
+def _fix_task_violations(manifest: pathlib.Path, decisions: list, attempts) -> list:
     """Schema violations the adjudicator's fix tasks would cause if appended to the manifest."""
     import contracts as _contracts
-    base = tomllib.loads(manifest.read_text()) if manifest.exists() else {"tasks": []}
-    start = int(_next_runner_task_id(manifest)) - 900
+    base = tomllib.loads(manifest.read_text())
+    start = int(_next_runner_task_id(manifest, attempts)) - 900
     tasks = [ft for i, d in enumerate([d for d in decisions if d.get("decision") == "fix"])
              if (ft := botreview.fix_task_from(d, start + i))]
     if not tasks:
@@ -1441,9 +1458,11 @@ def _lint_fix_task(tdir: pathlib.Path, reason: str, manifest: pathlib.Path, cfg=
     return tid
 
 
-def _next_runner_task_id(manifest: pathlib.Path) -> str:
+def _next_runner_task_id(manifest: pathlib.Path, attempts=()) -> str:
     import re as _re
     used = {int(m) for m in _re.findall(r'^id = "(9\d\d)"', manifest.read_text(), _re.M)} if manifest.exists() else set()
+    # A re-plan can drop old 9nn tasks, but their accepted review-fix-N slugs survive in state.
+    used.update(int(m[1]) for k in attempts if (m := _re.search(r"/(9\d\d)\Z", k)))
     return str(max(used, default=900) + 1)
 
 
@@ -1456,6 +1475,30 @@ def _waiting_since(tdir: pathlib.Path, t) -> str:
     if hours < 1:
         return ""
     return f" (waiting {int(hours)}h)" if hours < 48 else f" (waiting {int(hours // 24)}d)"
+
+
+def _requeue_promised_fixes(cfg, key, manifest, rnd, unbound, attempts) -> int:
+    """A crash after the reply but before append left a promise without a task. Replay only the local work."""
+    if type(rnd) is not int or not 1 <= rnd <= MAX_BOT_ROUNDS:
+        return 0
+    cached = cfg.state_root / "botreview" / key / f"round-{rnd}" / "adjudication.json"
+    try:
+        decisions = [d for d in botreview.parse_adjudication(cached) if d["decision"] == "fix" and d.get("id") in unbound]
+    except RuntimeError:
+        return 0
+    if not decisions or _fix_task_violations(manifest, decisions, attempts):
+        return 0
+    queued = 0
+    for d in decisions:
+        ft = botreview.fix_task_from(d, int(_next_runner_task_id(manifest, attempts)) - 900)
+        if ft and d["id"] in unbound:
+            try:
+                _append_task(manifest, ft)
+            except ValueError:
+                break  # rejected and reverted; the gate still holds the unbound promise
+            _record_promise(cfg, key, str(d["id"]), ft["id"])
+            unbound.remove(d["id"]); queued += 1
+    return queued
 
 
 def _unmet_review_promises(cfg, key: str, wt) -> dict:

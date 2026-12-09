@@ -12,11 +12,8 @@ The specific specialist roles named in the routing rules below (`rails-engineer`
 
 # Frontend Guidelines
 
-- ALWAYS prefer Turbo Frames and Turbo Streams over custom JavaScript/TypeScript for interactivity and dynamic content updates.
-- Use Stimulus controllers for any client-side behavior that cannot be achieved with Turbo alone.
-- Keep JavaScript/TypeScript usage to a minimum; only use it when absolutely necessary. Keep Stimulus controllers small and focused.
-- Favor Turbo Frames/Streams over custom JS; if JS is needed, keep controllers small and make them trigger Turbo rather than mimic it.
-- When adding new interactive features, first evaluate if Turbo Frames or Turbo Streams can fulfill the requirement.
+- Prefer Turbo Frames and Turbo Streams for interactivity and dynamic updates; check whether Turbo alone can do it before writing JavaScript/TypeScript.
+- Where client-side behavior needs JS, use a small, focused Stimulus controller that triggers Turbo rather than mimicking it.
 - Follow the established patterns in the existing codebase for Turbo Frame and Stimulus usage.
 - Prefer Turbo primitives for navigation/history; avoid direct window.* mutations unless there is no Turbo equivalent and document why.
 - When changing URL/query behavior, keep params minimal and stable (avoid duplicating values or re-encoding path unless it is truly required).
@@ -144,7 +141,6 @@ The specific specialist roles named in the routing rules below (`rails-engineer`
 ## Parallelism
 
 - When two or more dispatches have no data dependency, issue them in a single assistant turn as concurrent tool_use blocks. Sequential turns for independent dispatches are a routing miss. Applies to the 3-lane review pipeline, standup data lanes, multi-feature deep-dives, and TDD task plans where tasks have no declared predecessor.
-- If your planning text uses the word "parallel" or "simultaneously", the next tool emission MUST be a single turn with multiple `tool_use` blocks -- not consecutive single-dispatch turns. Stating parallelism intent and then serializing is worse than silent serialization because it signals the constraint was recognized and ignored.
 
 ## Agent Failure Recovery
 

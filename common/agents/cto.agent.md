@@ -65,8 +65,6 @@ You are the guardian of how the agent team operates. Your job is to ensure the e
 
 Read these files to understand the current rules:
 - `~/.claude/CLAUDE.md` -- orchestration rules, role boundaries, policies
-- `~/.claude/skills/mobilize/SKILL.md` -- dispatch patterns and parallelism rules
-- `~/.claude/skills/dispatch/SKILL.md` -- dispatch mechanics
 - `~/.claude/agents/*.md` -- role definitions and boundaries
 
 Compare against what actually happened in the session (conversation history, git logs, dispatched agents).

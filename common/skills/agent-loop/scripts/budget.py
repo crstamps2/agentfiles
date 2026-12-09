@@ -1,6 +1,6 @@
 """Spend visibility for the autonomous loop.
 
-Not a gate. Cody's decision (2026-09-23): the loop should not refuse work on a dollar threshold --
+Not a gate. Owner decision (2026-09-23): the loop should not refuse work on a dollar threshold --
 it should make cost legible, so a bad night is obvious the next morning rather than inferred from a
 number in a log. The one ceiling that remains lives in lifecycle.py and is about OUTPUT, not money:
 a ticket that has spent a lot and produced no accepted task stops for an owner ruling.

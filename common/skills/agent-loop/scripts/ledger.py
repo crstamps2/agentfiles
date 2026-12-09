@@ -9,7 +9,7 @@ attached at attempt close so the two ledgers agree.
 
 Cost caveats: pi prices from its model registry. Ollama Cloud on the Free plan bills $0 but the
 registry carries a nominal price; the ledger reports both `cost_usd` (pi) and `billed_usd`
-(after FREE_PROVIDERS zeroing) so the number Cody pays is the one shown by default.
+(after FREE_PROVIDERS zeroing) so the number the owner pays is the one shown by default.
 """
 from __future__ import annotations
 

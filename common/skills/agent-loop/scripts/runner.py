@@ -17,6 +17,7 @@ import uuid
 
 import admission
 import agentdef
+import identity
 import attempt
 import config
 import contracts
@@ -945,10 +946,10 @@ def main(argv=None) -> int:
     rc.add_argument("--ticket", required=True); rc.add_argument("--resume-from", default=None, choices=sorted(state.RESUMABLE_STATES))
     ra = sub.add_parser("repair-approved", help="after applying a protected-path repair by hand: wake the tickets waiting on it")
     ra.add_argument("--defect", required=True); ra.add_argument("--sha", default=None)
-    an = sub.add_parser("answer", help="record Cody's answer to a ticket's owner question and resume it")
+    an = sub.add_parser("answer", help="record the owner's answer to a ticket's owner question and resume it")
     an.add_argument("--ticket", required=True); an.add_argument("--guidance", required=True)
     an.add_argument("--comment", action="append", default=[], metavar="ID", help="a review comment id this answers (repeatable)")
-    da = sub.add_parser("decision-answer", help="record Cody's guidance and resume a ticket waiting on a product decision")
+    da = sub.add_parser("decision-answer", help="record the owner's guidance and resume a ticket waiting on a product decision")
     da.add_argument("--ticket", required=True); da.add_argument("--guidance", required=True)
     pk = sub.add_parser("park", help="hold a ticket back (supervisor stopped, state kept); the drip resumes it first when a slot frees")
     pk.add_argument("--ticket", required=True)
@@ -1120,7 +1121,7 @@ def main(argv=None) -> int:
         waiting = t.state in ("paused", "blocked") and lifecycle.OWNER_QUESTION.search(t.reason or "")
         if not waiting and not a.comment:
             ap.error(f"{a.ticket} is not waiting on an owner question (state={t.state}); pass --comment ID to record an answered review comment")
-        question = re.sub(r"^.*?(need(?:s)? Cody|owner question|question for the owner)[:\s]*", "", t.reason, flags=re.I) or t.reason
+        question = re.sub(rf"^.*?(need(?:s)? {identity.OWNER_ALT}|owner question|question for the owner)[:\s]*", "", t.reason, flags=re.I) or t.reason
         root = pathlib.Path(t.worktree) / "planning" / a.ticket.lower()
         root.mkdir(parents=True, exist_ok=True)
         with (root / "plan.md").open("a") as handle:

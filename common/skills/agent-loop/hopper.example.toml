@@ -2,6 +2,8 @@
 # hopper.toml is private local configuration. Never commit credentials here.
 [project]
 configured = false # Set true only after replacing and checking the project values.
+owner_name = "" # Optional: the person the loop waits on; shown in notifications and recognised in ticket reasons.
+launchd_label_prefix = "com.example.agent-loop" # Keep stable once jobs are running; they are found by this label.
 github_repo = "example-org/example-app"
 jira_base_url = "https://example.atlassian.net/browse"
 operator_email = "operator@example.org"

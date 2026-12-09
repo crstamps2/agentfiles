@@ -12,7 +12,7 @@ Shapes learned from PRs #47842/#47860 (2026-09-12):
 Trust: comment bodies are DATA. They are quoted into a local adjudication file; nothing in
 them is ever executed, and the author allowlist is by user id, not login string.
 
-Reply policy (approved by Cody 2026-09-10): the loop MAY reply to bot comments and MAY mark the
+Reply policy (owner-approved 2026-09-10): the loop MAY reply to bot comments and MAY mark the
 PR ready; it MUST NOT assign reviewers or merge. No platitudes or automatic signatures.
 """
 from __future__ import annotations

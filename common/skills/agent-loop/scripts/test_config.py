@@ -105,7 +105,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.load(config.EXAMPLE_PATH).drip["max_in_flight"], 2)
 
     def test_more_than_seven_tickets_in_flight_is_refused(self):
-        # Cody, 2026-10-08: never more than 7 tickets processing.
+        # Owner decision, 2026-10-08: never more than 7 tickets processing.
         self.path.write_text(MINI.format(root=self.tmp.name + "/state") + '\n[drip]\nmax_in_flight = 8\n')
         with self.assertRaises(config.ConfigError):
             config.load(self.path)

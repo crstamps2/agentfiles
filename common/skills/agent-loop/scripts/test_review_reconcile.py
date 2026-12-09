@@ -134,7 +134,7 @@ class ReviewedRecoveryTests(unittest.TestCase):
 
     def test_unstructured_owner_question_or_pending_candidate_cannot_release(self):
         ticket = state.load(self.cfg.ticket_dir('ZIP-1'))
-        ticket.reason = 'need Cody: product choice is unresolved'
+        ticket.reason = 'need the owner: product choice is unresolved'
         state.save(self.cfg.ticket_dir('ZIP-1'), ticket)
         self.unchanged_on_refusal()
         ticket.reason = 'old environment failure'

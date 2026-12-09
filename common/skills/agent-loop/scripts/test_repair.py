@@ -148,7 +148,7 @@ class RecordTests(Fixture):
         self.assertEqual(repair.open_defects(self.cfg), [])
 
     def test_an_owner_question_is_not_a_runner_defect(self):
-        repair.on_heal_verdict(self.cfg, "ZIP-1", "reviewer questions need Cody: x", "human", "policy: needs an owner")
+        repair.on_heal_verdict(self.cfg, "ZIP-1", "reviewer questions need the owner: x", "human", "policy: needs an owner")
         self.assertEqual(repair.open_defects(self.cfg), [])
 
 
@@ -316,7 +316,7 @@ class PassTests(Fixture):
         self.assertEqual(self.run_pass(), "rejected")
         self.assertEqual(self.agent_calls, ["repair-agent"])                              # never reached review
 
-    def test_a_protected_file_change_waits_for_cody(self):
+    def test_a_protected_file_change_waits_for_owner(self):
         repair.record_defect(self.cfg, None, "traceback", "x", "trace")
         self.edits = {"contracts.py": "RULES = 0\n", "calc.py": SRC.replace("a - b", "a + b"), "test_calc.py": NEW_TEST}
         self.assertEqual(self.run_pass(), "needs-approval")
@@ -331,7 +331,7 @@ class PassTests(Fixture):
 
     def test_a_commit_landing_during_the_repair_is_a_retry_not_a_failure(self):
         # 2026-10-08: operator commits moved the live branch during two repairs; both counted as failed
-        # attempts, the defect was abandoned and Cody was notified.
+        # attempts, the defect was abandoned and the owner was notified.
         repair.record_defect(self.cfg, None, "traceback", "AssertionError in calc.add", "trace")
         def agent(cfg, name, prompt, stage, cwd, timeout):
             self.fake_agent(cfg, name, prompt, stage, cwd, timeout)

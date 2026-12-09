@@ -8,7 +8,7 @@ import providers
 
 
 class ProviderHealthTests(unittest.TestCase):
-    """Cody, 2026-10-08: a ChatGPT plan limit ("Try again in ~8405 min") stalled every Codex-backed agent.
+    """Owner decision, 2026-10-08: a ChatGPT plan limit ("Try again in ~8405 min") stalled every Codex-backed agent.
     Once a provider is known to be exhausted, every launch goes straight to the other vendor's model."""
 
     def setUp(self):

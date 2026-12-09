@@ -426,7 +426,7 @@ class RunnerHarness(unittest.TestCase):
         tdir = self.cfg.ticket_dir("ZIP-9")
         (self.wt / "planning" / "zip-9").mkdir(parents=True, exist_ok=True)
         t = state.Ticket(key="ZIP-9", state="bot-loop", previous="ready", worktree=str(self.wt))
-        t = state.transition(t, "paused", reason="reviewer questions need Cody: comment 42: filled or outlined badge?")
+        t = state.transition(t, "paused", reason="reviewer questions need the owner: comment 42: filled or outlined badge?")
         t.needs_operator = "owner question"; state.save(tdir, t)
         return tdir
 
@@ -461,7 +461,7 @@ class RunnerHarness(unittest.TestCase):
         self.assertEqual(json.loads((tdir / "ci.json").read_text())["owner_answered"], ["77"])
         self.assertEqual(state.load(tdir).state, "bot-loop")
 
-    def test_answer_refuses_a_ticket_that_is_not_waiting_on_cody(self):
+    def test_answer_refuses_a_ticket_that_is_not_waiting_on_owner(self):
         state.save(self.cfg.ticket_dir("ZIP-9"), state.Ticket(key="ZIP-9", state="implement", worktree=str(self.wt)))
         with self.assertRaises(SystemExit):
             self.cli("answer", "--ticket", "ZIP-9", "--guidance", "x")

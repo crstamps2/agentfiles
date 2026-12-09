@@ -540,7 +540,7 @@ class OrcaLifecycleTests(unittest.TestCase):
         self.launch()
         backend, binding = self.backend()
         for value in (workspaces.Presentation(True, "self-healing", "yellow", "wrench"),
-                      workspaces.Presentation(False, "needs Cody", "orange", "question")):
+                      workspaces.Presentation(False, "needs the owner", "orange", "question")):
             with self.assertRaisesRegex(workspaces.DefiniteFailure, "orca-comment-update-unsupported"):
                 backend.present(binding, value)
         self.assertEqual(self.fake.comment, "Operator notes")
@@ -551,7 +551,7 @@ class OrcaLifecycleTests(unittest.TestCase):
     def test_notification_uses_bound_workspace_only(self):
         self.launch()
         backend, binding = self.backend()
-        backend.notify(binding, "Needs Cody", "Choose public API")
+        backend.notify(binding, "Needs the owner", "Choose public API")
         command = self.fake.calls[-1]
         self.assertEqual(command[1:3], ["worktree", "set"])
         self.assertIn("--unread", command)
@@ -574,7 +574,7 @@ class OrcaLifecycleTests(unittest.TestCase):
         self.fake.row_overrides["name"] = "duplicate-title"
         start = len(self.fake.calls)
         with self.assertRaisesRegex(workspaces.DefiniteFailure, "orca-comment-update-unsupported"):
-            backend.present(binding, workspaces.Presentation(False, "needs Cody", "orange", "question"))
+            backend.present(binding, workspaces.Presentation(False, "needs the owner", "orange", "question"))
         self.assertTrue(self.fake.calls[start:])
         for command in self.fake.calls[start:]:
             if command[1:3] in (["worktree", "show"], ["worktree", "set"]):

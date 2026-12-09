@@ -14,7 +14,7 @@ from test_config import fixture_toml
 
 class ResumeAllTests(unittest.TestCase):
     """After a reboot or `supervise stop`, every in-flight ticket gets its supervisor back without
-    any ticket state being rewritten; tickets that need Cody are reported, never restarted."""
+    any ticket state being rewritten; tickets that need the owner are reported, never restarted."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); root = pathlib.Path(self.tmp.name)

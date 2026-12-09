@@ -12,6 +12,7 @@ import json
 import pathlib
 import time
 
+import identity
 import ledger
 import publish
 import state
@@ -161,7 +162,7 @@ def run(cfg, key: str, once: bool = False, interval: int = 20) -> int:
         elif time.time() - last_beat > 120:
             print(f"{_now()}  · watching — still {s['state']}" + (f", {s['attempt'].split('[')[0].strip()}" if s.get('attempt') else "") + f"  ${cost:.2f}", flush=True); last_beat = time.time()
         if once or s["state"] in ("human-gate-1", "done"):
-            if s["state"] in ("human-gate-1", "done"): print(f"{_now()}  READY FOR CODY" + (f": https://github.com/{publish.REPO}/pull/{s['pr']}" if s.get('pr') else ""), flush=True)
+            if s["state"] in ("human-gate-1", "done"): print(f"{_now()}  READY FOR {identity.OWNER.upper()}" + (f": https://github.com/{publish.REPO}/pull/{s['pr']}" if s.get('pr') else ""), flush=True)
             return 0
         time.sleep(interval)
 
@@ -221,7 +222,7 @@ _PR_CACHE: dict = {}
 
 def pr_state(pr: int) -> str:
     """Cached (60 s) GitHub truth for the PR: draft / ready / merged / closed. The ticket stage `ready`
-    means the runner is WORKING ON getting it ready; Cody reads this field to know whether it is."""
+    means the runner is WORKING ON getting it ready; the owner reads this field to know whether it is."""
     import subprocess, time as _t
     now = _t.time()
     cache_key = (publish.REPO, pr)

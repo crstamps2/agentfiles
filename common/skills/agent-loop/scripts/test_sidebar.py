@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import identity
+
 import config
 import sidebar
 import state
@@ -66,8 +68,8 @@ class SidebarTests(unittest.TestCase):
             (dict(stage="plan"), (True, "planning", "#34C759")),
             (dict(stage="bot-loop"), (True, "bot review", "#34C759")),
             (dict(stage="paused", reason="heavy lane held"), (True, "self-healing", "#FFCC00")),
-            (dict(stage="paused", reason="reviewer questions need Cody: comment 1"), (False, "needs Cody", "#FF9500")),
-            (dict(stage="decision-required"), (False, "needs Cody", "#FF9500")),
+            (dict(stage="paused", reason="reviewer questions need the owner: comment 1"), (False, f"needs {identity.OWNER}", "#FF9500")),
+            (dict(stage="decision-required"), (False, f"needs {identity.OWNER}", "#FF9500")),
         ]
         for spec, (spinner, text, color) in cases:
             with self.subTest(spec=spec):
@@ -137,8 +139,8 @@ class StallTests(SidebarTests):
         got = sidebar.label(self.cfg, self.stale("ZIP-1", hours=54))
         self.assertEqual((got.spinner, got.text, got.color), (False, "stalled 54h", sidebar.RED))
 
-    def test_waiting_on_cody_or_review_is_not_a_stall(self):
-        self.assertEqual(sidebar.label(self.cfg, self.stale("ZIP-1", reason="reviewer questions need Cody: x")).text, "needs Cody")
+    def test_waiting_on_owner_or_review_is_not_a_stall(self):
+        self.assertEqual(sidebar.label(self.cfg, self.stale("ZIP-1", reason="reviewer questions need the owner: x")).text, f"needs {identity.OWNER}")
         self.assertTrue(sidebar.label(self.cfg, self.stale("ZIP-2", stage="human-gate-1")).text.startswith("ready"))
 
     def test_the_watchdog_notifies_once_per_stall(self):

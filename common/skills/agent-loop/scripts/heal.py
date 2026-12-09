@@ -27,6 +27,8 @@ import json
 import pathlib
 import re
 
+import identity
+
 POLICIES = [
     # (regex on the pause reason, action, max automatic recoveries for this reason per ticket; None is unbounded)
     (r"^provider unavailable|usage limit|rate.?limit", "retry", 100),   # clears on its own; never a plan/worker fault
@@ -47,7 +49,7 @@ POLICIES = [
     (r"^publish failed|^finalize failed|^mark ready failed|^reply failed|^adjudication unusable|^adjudication is not valid", "republish", 3),
     (r"^rebase (onto origin/main )?conflict", "human", 0),
     (r"^planning ceiling", "replan", 3),              # legacy spend holds are not product decisions
-    (r"need Cody|NEEDS CODY|^HUMAN file|owner question|tier-3", "human", 0),
+    (rf"need(?:s)? {identity.OWNER_ALT}|^HUMAN file|owner question|tier-3", "human", 0),
 ]
 
 

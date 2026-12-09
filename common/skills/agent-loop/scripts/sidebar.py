@@ -13,6 +13,7 @@ import re
 import subprocess
 import typing
 
+import identity
 import locks
 import state
 import workspace_binding
@@ -24,7 +25,7 @@ STALL_S = 4 * 3600
 STAGE_TEXT = {"queued": "starting", "spinup": "starting", "plan": "planning", "plan-review": "planning",
               "implement": "implementing", "gates": "gates", "draft-pr": "CI", "ready": "CI", "bot-loop": "bot review"}
 PAST_REVIEW = frozenset(("human-gate-1", "colleague-loop", "human-gate-2", "done"))
-OWNER_QUESTION = re.compile(r"need(?:s)? Cody|owner question|question for the owner|tier-[34]", re.I)
+OWNER_QUESTION = re.compile(rf"need(?:s)? {identity.OWNER_ALT}|owner question|question for the owner|tier-[34]", re.I)
 
 
 class Label(typing.NamedTuple):
@@ -56,7 +57,7 @@ def label(cfg, t: state.Ticket, queued: int | None = None) -> Label:
     if queued is not None:
         return Label(False, f"queued #{queued}", GRAY, "clock")
     if (tdir / "HUMAN").exists() or t.state == "decision-required" or OWNER_QUESTION.search(t.reason or ""):
-        return Label(False, "needs Cody", ORANGE, "exclamationmark.bubble")
+        return Label(False, f"needs {identity.OWNER}", ORANGE, "exclamationmark.bubble")
     hours = stalled_hours(t)
     if hours:
         return Label(False, f"stalled {hours}h", RED, "exclamationmark.triangle")
@@ -216,7 +217,7 @@ def _sync(cfg, *, run):
 
 
 def watchdog(cfg) -> None:
-    """Notify Cody when an owned ticket has made no progress for STALL_S."""
+    """Notify the owner when an owned ticket has made no progress for STALL_S."""
     try:
         import cohort
         import drip

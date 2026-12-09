@@ -5,12 +5,12 @@ Selection (deterministic, no model):
   2. Skip: excluded in hopper.toml (with reason); already in flight (has a worktree / ticket state
      past `queued`); any `deps` in hopper.toml not Done in Jira (no autonomous PR stacks); optionally
      tickets assigned to someone else.
-  3. Take the first remaining ticket. Spin it up through Cody's normal cmux chain (all panes; the
-     agent pane runs /loop-watch), assign it to Cody + transition to In Progress, start its launchd
+  3. Take the first remaining ticket. Spin it up through the owner's normal workspace chain (all panes; the
+     agent pane runs /loop-watch), assign it to the owner + transition to In Progress, start its launchd
      supervisor. Repeat until in-flight == max_in_flight.
 
 In flight = spun up and not yet at human-gate-1/done/blocked-for-owner. Tickets at the gate do not
-count: they are waiting on Cody, not on the machine.
+count: they are waiting on the owner, not on the machine.
 
 Runs as a launchd job every 15 min (`runner.py supervise drip-start`), or once (`runner.py drip`).
 """
@@ -34,7 +34,7 @@ WORKTREES = pathlib.Path("~/workspace/worktrees").expanduser()
 SPINUP_SCRIPTS = pathlib.Path("~/.claude/skills/spinup/scripts").expanduser()
 APP_REPO = pathlib.Path("~/workspace/example-app").expanduser()
 ME = "operator@example.org"
-HARD_MAX_IN_FLIGHT = 7             # Cody, 2026-10-08: never more than 7 tickets processing
+HARD_MAX_IN_FLIGHT = 7             # Owner decision, 2026-10-08: never more than 7 tickets processing
 
 
 def cohort_enabled(cfg) -> bool:

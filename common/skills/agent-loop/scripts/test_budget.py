@@ -1,4 +1,4 @@
-# test_budget.py — spend must be legible; it is deliberately NOT a gate (Cody, 2026-09-23)
+# test_budget.py — spend must be legible; it is deliberately NOT a gate (owner decision, 2026-09-23)
 import pathlib, tempfile, unittest
 from unittest.mock import patch
 

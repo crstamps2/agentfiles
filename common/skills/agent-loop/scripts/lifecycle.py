@@ -30,6 +30,7 @@ import cohort
 import contracts
 import decision
 import guards
+import identity
 import ledger
 import plan as plan_mod
 import publish
@@ -58,13 +59,13 @@ def _pause(cfg, t, reason):
     return _save(cfg, t)
 
 
-OWNER_QUESTION = re.compile(r"need(?:s)? Cody|owner question|question for the owner|tier-[34]", re.I)
+OWNER_QUESTION = re.compile(rf"need(?:s)? {identity.OWNER_ALT}|owner question|question for the owner|tier-[34]", re.I)
 RUNNER_TASK_BLOCK = re.compile(r"^task (\d{3}): (?:ladder exhausted|accepted history has no verified slug)$")
 GENERIC_BLOCK = re.compile(r"^(?:owner|blocked|unstructured owner block)?$", re.I)
 
 
 def _decision_or_recovery(cfg, t, wt, *, source="lifecycle") -> Step:
-    """Only a complete staged ambiguity may wait on Cody; everything else is repair work."""
+    """Only a complete staged ambiguity may wait on the owner; everything else is repair work."""
     import heal
     import recovery
     import repair
@@ -89,13 +90,13 @@ def _decision_or_recovery(cfg, t, wt, *, source="lifecycle") -> Step:
     repo_check = (re.match(r"^repository check failed on task (\d{3}[a-z]?): ", current.reason or "")
                   if current.state == "blocked" and current.previous == "implement" else None)
     if not repo_check and OWNER_QUESTION.search(current.reason or ""):
-        # A genuine question for Cody: keep the slot and ask him. It is not a runner defect, and its text
+        # A genuine question for the owner: keep the slot and ask. It is not a runner defect, and its text
         # (often a third-party PR comment) must never become repair-agent evidence.
         waited = _waiting_since(tdir, current)
-        _notify_once(tdir, current.key, f"{current.key} needs Cody{waited}", current.reason[:160])
+        _notify_once(tdir, current.key, f"{current.key} needs {identity.OWNER}{waited}", current.reason[:160])
         if current.needs_operator != "owner question":
             current.needs_operator = "owner question"; state.save(tdir, current)
-        return Step(current.key, current.state, "needs Cody: owner question", detail=current.reason, wait=True)
+        return Step(current.key, current.state, f"needs {identity.OWNER}: owner question", detail=current.reason, wait=True)
     active = current.recovery.get("active") if isinstance(current.recovery, dict) else None
     if active and recovery.orphaned(cfg, active):
         current.recovery["active"] = None
@@ -655,7 +656,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
             if cis.get("ready_marked_sha") != _head(wt):
                 # Tier-3 design decisions (`human_confirm_before_ready`) are NOT a gate on mark-ready:
                 # the loop never assigns reviewers, so "ready" only triggers the repo's Claude review
-                # bots, and Human Gate 1 -- where Cody confirms these decisions -- still precedes any
+                # bots, and Human Gate 1 -- where the owner confirms these decisions -- still precedes any
                 # colleague. They are recorded here and surfaced in the Gate 1 report and the PR body.
                 if _manifest_flag(wt, key, "human_confirm_before_ready"):
                     cis["tier3_pending"] = _manifest_header_comment(wt, key)
@@ -729,7 +730,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
         comments = botreview.fetch_bot_comments(pr, wt); todo = botreview.unhandled(comments, seen_comments)
         answered = {str(i) for i in cis.get("owner_answered", [])}
         if any(str(c["id"]) in answered for c in todo):
-            # Cody answered these questions (`runner.py answer`); never ask them again.
+            # The owner answered these questions (`runner.py answer`); never ask them again.
             for c in todo:
                 if str(c["id"]) in answered:
                     seen_comments[str(c["id"])] = c["body_hash"]
@@ -760,7 +761,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                     cis["bot_retriggered"] = True; cis["bot_wait_since"] = time.time()
                     _ci_state_path(cfg, key).write_text(json.dumps(cis))
                     return Step(key, "bot-loop", "no bot review after the deadline; re-requested it", wait=True)
-                cis["bot_review"] = "did not run"                # advisory; Cody's review is the gate
+                cis["bot_review"] = "did not run"                # advisory; the owner's review is the gate
                 _ci_state_path(cfg, key).write_text(json.dumps(cis))
             unmet = _unmet_review_promises(cfg, key, wt)
             if unmet:
@@ -877,7 +878,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                 _record_promise(cfg, key, str(c["id"]))
         botreview.save_ledger(ledger_p, seen_comments)
         if questions:
-            return _pause_step(cfg, t, "bot-loop", "reviewer questions need Cody: " + " | ".join(questions)[:600])
+            return _pause_step(cfg, t, "bot-loop", f"reviewer questions need {identity.OWNER}: " + " | ".join(questions)[:600])
         if fixes:
             try:
                 for ft in fixes: _append_task(manifest, ft)

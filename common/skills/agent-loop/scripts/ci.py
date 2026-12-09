@@ -14,7 +14,7 @@ Decision table (design §CI):
   fail & behind base        -> "rebase"      (rebase first; a stale base is the cheapest cause)
   fail & infra-looking      -> "rerun"       (only via the provider's rerun API; never an empty commit)
   fail & code-looking       -> "fix"         (a scoped task for the ladder, with the failure excerpt)
-  attempts >= max           -> "escalate"    (ticket paused with reason; Cody decides)
+  attempts >= max           -> "escalate"    (ticket paused with reason; the owner decides)
 """
 from __future__ import annotations
 

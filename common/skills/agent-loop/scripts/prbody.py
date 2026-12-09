@@ -1,7 +1,7 @@
 """PR description in the repository's house style, written by the ticket's critic model from
 the branch diff + plan, and LINTED by the runner before it is used.
 
-Cody, 2026-09-14: "The description is bleeding our workflow into it and that's not what I want at
+Owner, 2026-09-14: "The description is bleeding our workflow into it and that's not what I want at
 all." The PR describes the CHANGE for a colleague reviewer -- what it does, why, where to start,
 how it was verified -- in the same voice as the team's own PRs. The loop, its models, ladders,
 attempts, gates and adjudications are never mentioned. The 🤖 AI Conversation Summary section
@@ -18,6 +18,7 @@ import re
 import subprocess
 
 import agentdef
+import identity
 import plan as plan_mod
 
 
@@ -30,8 +31,11 @@ FORBIDDEN = [
     r"\bagent[- ]loop\b", r"\brunner\b", r"\bworker\b", r"\bladder\b", r"\bplanner\b", r"\bcritic\b", r"\badjudicat\w*",
     r"\battempts?\b", r"\bpremium\b", r"\bcheap\b", r"\bterra\b", r"\bastra\b", r"\bfable\b", r"\bgpt[- ]?\w*", r"\bclaude\b",
     r"\bollama\b", r"\bautonomous\b", r"\bpipeline\b", r"\bmanifest\b", r"\btasks?\.toml\b", r"\bplan\.md\b", r"\bplanning/",
-    r"\bverification (command|gate)s?\b", r"\bhuman gate\b", r"\btier[- ]?\d\b", r"\bon (his|cody'?s) behalf\b", r"\bcody\b",
+    r"\bverification (command|gate)s?\b", r"\bhuman gate\b", r"\btier[- ]?\d\b", r"\bon (his|her|their) behalf\b",
 ]
+if identity.OWNER_NAME:
+    _name = re.escape(identity.OWNER_NAME)
+    FORBIDDEN += [rf"\bon {_name}'?s behalf\b", rf"\b{_name}\b"]
 REQUIRED_SECTIONS = ["🎁 Summary", "☎️ Related links and discussions", "✋ Deployment Dependencies",
                      "🗺 Where should a review start?", "📝 Documentation", "✅ Quality Assurances", "🤖 AI Conversation Summary"]
 
@@ -79,7 +83,7 @@ structure and level of detail as the example below, which is one of this team's 
   Keep the 🖼 Screenshots section ONLY if a screenshots table is supplied below; otherwise omit it.
 - NEVER mention how the work was produced: no agents, models, automation, pipelines, plans,
   manifests, attempts, gates, tiers, reviewers-by-name, costs, or tokens. The reader must not be
-  able to tell this PR was not typed by a person. Do not mention Cody.
+  able to tell this PR was not typed by a person. Do not mention {identity.OWNER} by name.
 - Jira link: {cfg.jira_base_url}/{key}
 - Deployment Dependencies: state plainly whether there are migrations, flags, translations, or
   dependent PRs (there are none unless the diff shows them).

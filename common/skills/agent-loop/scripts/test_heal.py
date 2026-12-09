@@ -16,7 +16,7 @@ class PolicyTests(unittest.TestCase):
             "publish failed: PublishError: accepted task 002 left allowlisted paths uncommitted": "republish",
             "adjudication is not valid JSON: Invalid \\escape": "republish", "mark ready failed: x": "republish",
             "rebase onto origin/main conflicted before task 901; needs a human": "human",
-            "reviewer questions need Cody: is this public API?": "human", "HUMAN file present": "human",
+            "reviewer questions need the owner: is this public API?": "human", "HUMAN file present": "human",
         }
         for reason, action in cases.items():
             with self.subTest(reason=reason): self.assertEqual(heal.policy(reason)[0], action)

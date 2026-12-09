@@ -7,6 +7,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import identity
+
 import botreview
 import ci
 import config
@@ -260,7 +262,7 @@ after = ["001"]
         self.assertEqual(t.state, "ready"); self.assertEqual(steps[-1].action, "CI rerun requested"); rr.assert_called_once()
 
     def test_tier3_flag_records_questions_but_does_not_block_mark_ready(self):
-        """Cody (2026-09-14): he injects himself only at Human Gate 1, after the bot review. The loop never
+        """The owner (2026-09-14) steps in only at Human Gate 1, after the bot review. The loop never
         assigns reviewers, so marking ready is not colleague exposure; tier-3 questions travel to the report."""
         p = self.wt / "planning" / "zip-7873" / "tasks.toml"; p.write_text("human_confirm_before_ready = true\n# Owner/design questions: confirm single-tone scope, div-only tag enum.\n" + MANIFEST)
         r, steps, t = self.run_once()
@@ -596,7 +598,7 @@ after = ["001"]
             err = lifecycle._rebase_onto_main(self.cfg, "ZIP-7873", self.wt)
         self.assertTrue(err); self.assertNotIn("human", err); self.assertEqual(aborted, [True])
 
-    def test_a_question_cody_answered_is_not_asked_again(self):
+    def test_a_question_owner_answered_is_not_asked_again(self):
         # ZIP-4275: the answered comment was never added to the ledger, so every resume replayed the
         # cached question and re-paused at the round cap (2026-10-17).
         tdir = self.bot_loop_ticket(bot_rounds=lifecycle.MAX_BOT_ROUNDS, owner_answered=["42"])
@@ -1167,11 +1169,11 @@ after = ["001"]
             r, steps, t = self.run_once(max_steps=1)
         self.assertEqual(t.state, "implement")
 
-    def test_reviewer_question_pauses_for_cody(self):
+    def test_reviewer_question_pauses_for_owner(self):
         self.comments = [{"kind": "inline", "id": 6, "path": "app/a.rb", "line": 3, "reply_to": None, "sha": "s", "body": "should this be public API?", "body_hash": "h6"}]
         self.adjudication = {"decisions": [{"id": 6, "decision": "question", "reply": "Is Well's slot API public?"}]}
         r, steps, t = self.run_once()
-        self.assertEqual(t.state, "paused"); self.assertIn("need Cody", t.reason); self.assertEqual(self.replies, [])
+        self.assertEqual(t.state, "paused"); self.assertIn(f"need {identity.OWNER}", t.reason); self.assertEqual(self.replies, [])
 
     def test_accepted_task_with_same_id_but_other_slug_is_not_skipped(self):
         """Re-plans restart numbering at 001; an old accepted 001 with a different slug must not satisfy the new 001."""
@@ -1241,7 +1243,7 @@ after = ["001"]
 
     def test_a_preview_exception_becomes_a_worker_fix_task_not_a_question(self):
         # ZIP-4287: the List preview raised `uninitialized constant ZUI::List::List` -- the ticket's own
-        # code. A worker fixes that; asking Cody stalled the ticket (2026-10-19).
+        # code. A worker fixes that; asking the owner stalled the ticket (2026-10-19).
         import heal
         tdir = self.cfg.ticket_dir("ZIP-7873")
         reason = ("visual gate failed: https://admin.zip-7873.test/lookbook/preview/zui/list/playground -> 500 "
@@ -1255,7 +1257,7 @@ after = ["001"]
                 cmd, 0, "app/views/components/zui/list/list.rb\ntest/views/components/zui/list/list_test.rb\n" if "origin/main...HEAD" in cmd else "", "")):
             step = lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, "ZIP-7873", self.wt, hopper_index=2)
         t = state.load(tdir)
-        self.assertEqual(t.state, "implement"); self.assertNotIn("Cody", step.action)
+        self.assertEqual(t.state, "implement"); self.assertNotIn(identity.OWNER, step.action)
         manifest = (self.wt / "planning" / "zip-7873" / "tasks.toml").read_text()
         self.assertIn("preview-fix-", manifest)
         self.assertIn("uninitialized constant ZUI::List::List", manifest)
@@ -1699,7 +1701,7 @@ after = ["001"]
         self.assertEqual(current.needs_operator, "")
         self.assertIsNone(current.recovery["active"])
         self.assertEqual(repair.open_defects(self.cfg), [])
-        self.assertFalse(any("needs Cody" in title for title in self.notified), self.notified)
+        self.assertFalse(any(f"needs {identity.OWNER}" in title for title in self.notified), self.notified)
 
     def test_owner_ruling_starts_a_fresh_planning_spend_warning_window(self):
         tdir = self.cfg.ticket_dir("ZIP-7873"); state.save(tdir, state.Ticket(key="ZIP-7873", state="plan", previous="spinup"))
@@ -1778,9 +1780,9 @@ after = ["001"]
         self.assertEqual(active["defect_ids"], [opened[0]["id"]])
         self.assertEqual(opened[0]["affected_tickets"][0]["recovery_id"], active["id"])
 
-    def test_owner_questions_ask_cody_and_never_become_runner_defects(self):
+    def test_owner_questions_ask_owner_and_never_become_runner_defects(self):
         import repair
-        for reason, stage in (("reviewer questions need Cody: comment 6: is the slot API public?", "paused"),
+        for reason, stage in (("reviewer questions need the owner: comment 6: is the slot API public?", "paused"),
                               ("plan: critic: tier-4 question for the owner (see plan-review.md)", "blocked")):
             with self.subTest(reason=reason):
                 self.notified.clear()
@@ -1790,7 +1792,7 @@ after = ["001"]
                 self.assertTrue(step.wait)
                 self.assertIsNone(state.load(tdir).recovery["active"])
                 self.assertEqual(repair.open_defects(self.cfg), [])
-                self.assertTrue(any("needs Cody" in title for title in self.notified), self.notified)
+                self.assertTrue(any(f"needs {identity.OWNER}" in title for title in self.notified), self.notified)
 
     def test_exhausted_ladder_block_gets_an_exact_retry_task_contract(self):
         tdir = self.cfg.ticket_dir("ZIP-7873")

@@ -248,7 +248,7 @@ class CohortAdmissionTests(DripFixture):
 
 
 class MultiEpicTests(DripFixture):
-    """Cody, 2026-10-07: Phase 3 still comes first, then the later phase epics in order."""
+    """Owner decision, 2026-10-07: Phase 3 still comes first, then the later phase epics in order."""
 
     def test_board_walks_epics_in_order(self):
         self.patches[1].stop()                                       # the real board(), not the fixture's
@@ -268,7 +268,7 @@ class MultiEpicTests(DripFixture):
 
 
 class ParkingTests(DripSpinupFailureTests):
-    """Cody, 2026-10-08: ceiling 7, but run 4 at a time. A parked ticket keeps its state and worktree,
+    """Owner decision, 2026-10-08: ceiling 7, but run 4 at a time. A parked ticket keeps its state and worktree,
     does not count as in flight, and resumes before any new ticket starts."""
 
     def park(self, key):

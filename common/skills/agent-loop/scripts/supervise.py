@@ -20,7 +20,9 @@ import plistlib
 import subprocess
 import sys
 
-LABEL_PREFIX = "com.cody.agent-loop"
+import identity
+
+LABEL_PREFIX = identity.LABEL_PREFIX
 # launchd has no login shell: list every place a tool the loop launches can live. mise shims first (the
 # repo's pinned ruby/node); pi installs itself to ~/.pi/agent/bin, with a ~/.local/bin link. Git hooks run
 # bash, which sources ~/.bashrc, so every tool it initialises (atuin) must resolve too.
@@ -37,12 +39,12 @@ LAUNCHER_SRC = SCRIPTS.parent / "launcher" / "agent-loop-python.c"
 def ensure_launcher() -> str:
     """Build + ad-hoc codesign the stable-identity launcher if missing/stale. macOS TCC keys its
     'access data from other apps' grant to the launchd job's binary; Homebrew python3's identity
-    changes on every rebuild, so without this Cody was prompted on every launch (2026-09-15)."""
+    changes on every rebuild, so without this the owner was prompted on every launch (2026-09-15)."""
     if LAUNCHER.exists() and LAUNCHER.stat().st_mtime >= LAUNCHER_SRC.stat().st_mtime:
         return str(LAUNCHER)
     LAUNCHER.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cc", "-O2", "-o", str(LAUNCHER), str(LAUNCHER_SRC)], check=True)
-    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "com.cody.agent-loop.python", "--options", "runtime", str(LAUNCHER)], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", f"{LABEL_PREFIX}.python", "--options", "runtime", str(LAUNCHER)], check=True)
     return str(LAUNCHER)
 
 

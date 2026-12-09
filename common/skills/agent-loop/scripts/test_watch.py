@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import identity
+
 import config
 import state
 import watch
@@ -48,12 +50,12 @@ class WatchTests(unittest.TestCase):
             rc = watch.run(self.cfg, "ZIP-1", once=True)
         self.assertEqual(rc, 0); self.assertTrue(any("↳ guard failed on the BASE tree" in l for l in lines))
 
-    def test_gate_prints_ready_for_cody_with_pr_and_exits(self):
+    def test_gate_prints_ready_for_owner_with_pr_and_exits(self):
         t = state.load(self.cfg.ticket_dir("ZIP-1")); t.state = "human-gate-1"; state.save(self.cfg.ticket_dir("ZIP-1"), t)
         lines = []
         with patch.object(watch.supervise, "status", return_value="-"), patch.object(watch, "spend", return_value=0.0), patch.object(watch, "pr_state", return_value="ready"), patch("builtins.print", side_effect=lambda *a, **k: lines.append(" ".join(map(str, a)))):
             watch.run(self.cfg, "ZIP-1", once=False, interval=0)
-        self.assertTrue(any("READY FOR CODY: https://github.com/example-org/example-app/pull/4711" in l for l in lines))
+        self.assertTrue(any(f"READY FOR {identity.OWNER.upper()}: https://github.com/example-org/example-app/pull/4711" in l for l in lines))
 
 
 class CohortWatchTests(WatchTests):

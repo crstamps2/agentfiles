@@ -701,7 +701,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
     if t.state == "human-gate-1":
         pr = _load_json(_ci_state_path(cfg, key), {}).get("pr")
         _notify_once(tdir, key, f"{key} ready for review", f"PR #{pr}" if pr else "at Human Gate 1")
-        return Step(key, "human-gate-1", "waiting for Cody", wait=True)
+        return Step(key, "human-gate-1", "waiting for a human", wait=True)
     if t.state != "bot-loop":
         return Step(key, t.state, "no handler", wait=True)
 

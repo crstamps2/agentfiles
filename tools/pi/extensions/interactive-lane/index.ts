@@ -73,6 +73,19 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	const chat = orcaChat(pi, run, PYTHON, REPO);
+	if (process.env.ORCA_STRUCTURED_SESSION) pi.registerTool({
+		name: "ticket_status", label: "Ticket status",
+		description: "Inspect this workspace’s ticket, current attempt, recovery and review status without interrupting work.",
+		parameters: { type: "object", properties: {}, additionalProperties: false },
+		async execute(_id, _params, _signal, _onUpdate, ctx) {
+			if (!isChat(ctx)) throw new Error("Ticket status is only available in an Orca chat.");
+			const { ticket, mode } = await run("status", ctx);
+			if (mode === "unmanaged" || !ticket) throw new Error("No factory ticket is bound to this workspace.");
+			const snapshot = await pi.exec(PYTHON, [RUNNER, "watch", "--once", "--ticket", ticket], { cwd: REPO, timeout: 20_000 });
+			if (snapshot.killed || snapshot.code !== 0) throw new Error("Current ticket status is unavailable.");
+			return { content: [{ type: "text", text: snapshot.stdout.trim() }], details: { ticket } };
+		},
+	});
 	let rpcInput = false, observer = false;
 	function clearChat() { chat.reset(); rpcInput = observer = false; }
 	const monitors = monitorContinuations();
@@ -105,7 +118,7 @@ export default function (pi: ExtensionAPI) {
 			const continuation = _event.messageType === "custom" ? monitors.take(_event.message, ctx.sessionManager.getSessionId(), ctx.cwd) : undefined;
 			const request = chat.start(rpcInput && _event.messageType === "user", continuation?.ticket);
 			rpcInput = observer = false;
-			let content = "Answer normally in this Orca chat. Conversation does not require foreground ownership. For inspection, prefer the available built-in read, grep, find, or ls tools instead of a shell. For requested workspace changes, use the normal tool: this chat asks for confirmation when taking control of this ticket, not when it already owns it. Do not send the user to a terminal, run the handoff yourself, or resume the fleet.";
+			let content = "Answer normally in this Orca chat. Conversation does not require foreground ownership. For questions about this ticket’s progress or blockers, use ticket_status directly instead of a shell or codemode. It doesn’t interrupt the writer. For file inspection, prefer built-in read, grep, find, or ls. For requested workspace changes, use the normal tool: this chat asks for confirmation when taking control of this ticket, not when it already owns it. Do not send the user to a terminal, run the handoff yourself, or resume the fleet.";
 			if (request.eligible) content += "\nA request to inspect and fix includes both steps. Continue authorized foreground work through verification; a diagnosis, a queued check, or an autonomous recovery record alone is not a stopping point. Stop for a real blocker, required approval, or changed scope. Only the user can hand the workspace back with /agent-loop-auto.";
 			try {
 				const state = await run("status", ctx);
@@ -144,6 +157,14 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (_event, ctx) => {
 		if (!isChat(ctx) && ctx.mode !== "tui") return;
+		if (isChat(ctx) && _event.toolName === "ticket_status") {
+			// A namesake tool from another extension is not the bounded observer registered here.
+			const matches = pi.getAllTools().filter(tool => tool.name === "ticket_status");
+			try {
+				if (matches.length === 1 && fs.realpathSync(matches[0].sourceInfo.path) === fs.realpathSync(fileURLToPath(import.meta.url))) return;
+			} catch { /* Missing or stale tool registration. */ }
+			return { block: true, reason: "Ticket status tool identity could not be verified." };
+		}
 		const request = chat.request();
 		const reason = isChat(ctx) ? await chat.guard(ctx, _event.toolName) : await guard(ctx);
 		if (reason) return { block: true, reason };

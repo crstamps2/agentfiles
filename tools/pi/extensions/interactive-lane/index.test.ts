@@ -14,12 +14,14 @@ function harness(mode = "interactive", initial = "autonomous", cwd = "/tmp/zip-3
 	const handlers = new Map<string, (event: any, ctx: any) => any>();
 	const commands = new Map<string, any>();
 	const calls: string[][] = [];
+	const registered = new Map<string, any>();
 	const notices: string[] = [];
 	const timeouts: number[] = [];
 	let killed = false;
 	let fail = false;
 	const pi = {
-		getAllTools: () => [{ name: "read", sourceInfo: { source: "builtin" } }],
+		registerTool: (tool: any) => registered.set(tool.name, tool),
+		getAllTools: () => [{ name: "read", sourceInfo: { source: "builtin" } }, ...Array.from(registered.keys(), name => ({ name, sourceInfo: { source: "local", path: new URL("./index.ts", import.meta.url).pathname } }))],
 		on: (name: string, callback: any) => handlers.set(name, callback),
 		registerCommand: (name: string, command: any) => commands.set(name, command),
 		exec: async (command: string, args: string[], options: { cwd: string; timeout: number }) => {
@@ -34,7 +36,7 @@ function harness(mode = "interactive", initial = "autonomous", cwd = "/tmp/zip-3
 	register(pi as never);
 	const ctx = { cwd, mode: "tui", sessionManager: { getSessionId: () => "session-a" }, ui: { notify: (text: string) => notices.push(text) }, waitForIdle: async () => {} };
 	return {
-		calls, notices, commands, ctx, timeouts,
+		calls, notices, commands, registered, ctx, timeouts,
 		kill: () => { killed = true; },
 		fail: () => { fail = true; },
 		setMode: (value: string) => { mode = value; },
@@ -191,6 +193,20 @@ test("native chat answers and inspects without taking a managed ticket", async t
 	assert.equal(await h.emit("tool_call", { toolName: "read" }), undefined);
 	assert.equal(h.dialogs(), 0);
 	assert.ok(!h.calls.some(a => a.includes("enter")));
+});
+
+test("a status question can inspect the ticket while the writer keeps working", async t => {
+	const h = chat(t);
+	await h.emit("input", { source: "rpc", text: "What is holding this up?" });
+	const start = await h.emit("before_agent_start", { messageType: "user" });
+	assert.match(start.message.content, /ticket_status/);
+	assert.equal(await h.emit("tool_call", { toolName: "ticket_status" }), undefined);
+	const tool = h.registered.get("ticket_status");
+	const result = await tool.execute("one", {}, undefined, undefined, h.ctx);
+	assert.match(result.content[0].text, /fixture snapshot/);
+	assert.deepEqual(h.calls.filter(a => a[1] === "watch").map(a => a.slice(1)), [["watch", "--once", "--ticket", "ZIP-3"]]);
+	assert.equal(h.dialogs(), 0);
+	assert.ok(!h.calls.some(a => ["enter", "transfer", "return", "check"].includes(a[2])));
 });
 
 test("native chat confirms work in place and waits for the same writer to yield", async t => {

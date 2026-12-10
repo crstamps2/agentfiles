@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import identity
+import io
+import subprocess
+from contextlib import redirect_stdout
 
 import config
 import state
@@ -50,12 +52,24 @@ class WatchTests(unittest.TestCase):
             rc = watch.run(self.cfg, "ZIP-1", once=True)
         self.assertEqual(rc, 0); self.assertTrue(any("↳ guard failed on the BASE tree" in l for l in lines))
 
-    def test_gate_prints_ready_for_owner_with_pr_and_exits(self):
-        t = state.load(self.cfg.ticket_dir("ZIP-1")); t.state = "human-gate-1"; state.save(self.cfg.ticket_dir("ZIP-1"), t)
-        lines = []
-        with patch.object(watch.supervise, "status", return_value="-"), patch.object(watch, "spend", return_value=0.0), patch.object(watch, "pr_state", return_value="ready"), patch("builtins.print", side_effect=lambda *a, **k: lines.append(" ".join(map(str, a)))):
-            watch.run(self.cfg, "ZIP-1", once=False, interval=0)
-        self.assertTrue(any(f"READY FOR {identity.OWNER.upper()}: https://github.com/example-org/example-app/pull/4711" in l for l in lines))
+    def test_review_message_requires_current_worktree_pr_checks_and_receipt(self):
+        tdir = self.cfg.ticket_dir("ZIP-1")
+        head = "a" * 40
+        ticket = state.load(tdir)
+        ticket.state, ticket.worktree, ticket.evidence_sha = "human-gate-1", str(tdir), head
+        state.save(tdir, ticket)
+        pr = {"state": "OPEN", "isDraft": False, "headRefOid": head,
+              "statusCheckRollup": [{"__typename": "StatusContext", "state": "SUCCESS"}]}
+        for override, ready in [({}, True), ({"headRefOid": "b" * 40}, False), ({"isDraft": True}, False),
+                                ({"statusCheckRollup": []}, False), ({"statusCheckRollup": [{"state": "PENDING"}]}, False)]:
+            with self.subTest(override=override), patch("cohort._head", return_value=head), \
+                    patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(pr | override), "")), \
+                    patch.object(watch.supervise, "status", return_value="-"), patch.object(watch, "spend", return_value=0.0), \
+                    redirect_stdout(io.StringIO()) as output:
+                watch.run(self.cfg, "ZIP-1", once=True)
+                self.assertEqual("Ready for your review" in output.getvalue(), ready)
+                if not ready:
+                    self.assertIn("Review not verified", output.getvalue())
 
 
 class CohortWatchTests(WatchTests):

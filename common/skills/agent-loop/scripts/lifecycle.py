@@ -701,8 +701,11 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
 
     if t.state == "human-gate-1":
         pr = _load_json(_ci_state_path(cfg, key), {}).get("pr")
-        _notify_once(tdir, key, f"{key} ready for review", f"PR #{pr}" if pr else "at Human Gate 1")
-        return Step(key, "human-gate-1", "waiting for a human", wait=True)
+        import watch
+        head = watch.verified_review_head(cfg, key, pr)
+        if head:
+            _notify_once(tdir, key, f"{key}: Ready for your review", f"https://github.com/{publish.REPO}/pull/{pr} at {head}", remind=False)
+        return Step(key, "human-gate-1", "waiting for your review" if head else "review not verified for the current head", wait=True)
     if t.state != "bot-loop":
         return Step(key, t.state, "no handler", wait=True)
 
@@ -769,7 +772,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                                    "review fixes were promised in replies but never implemented: "
                                    + ", ".join(f"comment {cid} -> task {tid}" for cid, tid in unmet.items()))
             t = state.transition(t, "human-gate-1"); _save(cfg, t)
-            return Step(key, "bot-loop", "all bot comments adjudicated; CI green", detail="HUMAN GATE 1", wait=True)
+            return Step(key, "bot-loop", "all bot comments adjudicated; CI green", detail="review checks finished", wait=True)
         rounds = cis.get("bot_rounds", 0)
         if rounds >= MAX_BOT_ROUNDS:
             failed = cfg.state_root / "botreview" / key / f"round-{rounds}"
@@ -1121,7 +1124,7 @@ def _resolve_generated_conflicts(wt) -> bool:
 RENOTIFY_S = 6 * 3600          # a ticket waiting on a human says so again every 6 hours
 
 
-def _notify_once(tdir, key: str, title: str, body: str) -> None:
+def _notify_once(tdir, key: str, title: str, body: str, *, remind: bool = True) -> None:
     """One delivered workspace/macOS alert per signature and standing-request interval."""
     import hashlib
     import logging
@@ -1133,7 +1136,7 @@ def _notify_once(tdir, key: str, title: str, body: str) -> None:
     sig = hashlib.sha256(f"{title}|{body}".encode()).hexdigest()[:12]
     marker = pathlib.Path(tdir) / f".notified-{sig}"
     # A standing human request resurfaces every RENOTIFY_S without becoming a stream.
-    if marker.exists() and (time.time() - marker.stat().st_mtime) < RENOTIFY_S:
+    if marker.exists() and (not remind or time.time() - marker.stat().st_mtime < RENOTIFY_S):
         return
     workspaces.write_record(marker, {"status": "pending"})
     delivered, uncertain = False, False

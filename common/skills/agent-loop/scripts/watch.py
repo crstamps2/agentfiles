@@ -10,9 +10,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import re
+import subprocess
 import time
 
-import identity
+import cohort
 import ledger
 import publish
 import state
@@ -66,6 +68,39 @@ def _slot(cfg, key: str):
     return (row, value) if row else (None, value)
 
 
+def verified_review_head(cfg, key, pr) -> str | None:
+    """Look up checks and head together; an old lifecycle state isn't a review receipt."""
+    if type(pr) is not int or pr < 1:
+        return None
+    try:
+        result = subprocess.run(["gh", "pr", "view", str(pr), "--repo", publish.REPO, "--json",
+                                 "state,isDraft,headRefOid,statusCheckRollup"],
+                                check=True, capture_output=True, text=True, timeout=8)
+        remote = json.loads(result.stdout)
+        head = remote["headRefOid"]
+        if remote["state"] != "OPEN" or remote["isDraft"] is not False or not re.fullmatch(r"[0-9a-f]{40}", head):
+            return None
+        checks = remote["statusCheckRollup"]
+        if not isinstance(checks, list) or not checks:
+            return None
+        succeeded = False
+        for check in checks:
+            if check.get("__typename") == "StatusContext" and check.get("state") == "SUCCESS":
+                succeeded = True
+            elif (check.get("__typename") == "CheckRun" and check.get("status") == "COMPLETED"
+                  and check.get("conclusion") in ("SUCCESS", "NEUTRAL", "SKIPPED")):
+                succeeded |= check["conclusion"] == "SUCCESS"
+            else:
+                return None
+        evidence = cohort._review_evidence(cfg, key, pr_lookup=lambda number: "ready" if number == pr else "?",
+                                           head_lookup=lambda wt: head if cohort._head(wt) == head else None)
+        if succeeded and evidence == (pr, "verified-human-gate-1"):
+            return head
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def snapshot(cfg, key: str) -> dict:
     tdir = cfg.ticket_dir(key)
     t = state.load(tdir) if (tdir / "state.json").exists() else None
@@ -77,7 +112,7 @@ def snapshot(cfg, key: str) -> dict:
         has_slot = row is not None and not isinstance(row, str)
         tracked = key in cfg.tickets or has_slot or parked or (tdir / "INTERACTIVE.json").exists()
         stage = "queued" if tracked else "unmanaged"
-    snap = {"state": stage, "reason": (t.reason or "")[:120] if t else ""}
+    snap: dict = {"state": stage, "reason": (t.reason or "")[:120] if t else ""}
     if t and t.needs_operator:
         snap["needs_operator"] = t.needs_operator[:160]
     if isinstance(row, str):
@@ -95,8 +130,12 @@ def snapshot(cfg, key: str) -> dict:
     cij = tdir / "ci.json"
     if cij.exists():
         ci = json.loads(cij.read_text()); snap["pr"] = ci.get("pr"); snap["ci_actions"] = ci.get("actions", [])[-1:] ; snap["bot_rounds"] = ci.get("bot_rounds")
-        if snap["pr"]:
+        if snap["pr"] and stage != "human-gate-1":
             snap["pr_state"] = pr_state(snap["pr"])       # "draft" | "ready" | "merged" | "closed" -- the PR's REAL state, not the stage name
+    if stage == "human-gate-1":
+        head = verified_review_head(cfg, key, snap.get("pr"))
+        snap["review"] = (f"Ready for your review: https://github.com/{publish.REPO}/pull/{snap['pr']} at {head[:10]}"
+                          if head else "Review not verified for the current PR head")
     root = cfg.state_root / "attempts" / key
     newest = None
     if root.exists():
@@ -127,7 +166,8 @@ def spend(cfg, key: str) -> float:
 
 
 def fmt(key: str, s: dict, cost: float) -> str:
-    parts = [f"{key} [{s['state']}]"]
+    stage = "review" if s['state'] == "human-gate-1" else s['state']
+    parts = [f"{key} [{stage}]"]
     if s.get("slot"): parts.append(f"slot {s['slot']} (#{s['admission_sequence']})")
     elif s.get("waiting"): parts.append(s["waiting"])
     if s.get("attempt"): parts.append(s["attempt"])
@@ -137,6 +177,7 @@ def fmt(key: str, s: dict, cost: float) -> str:
     parts.append(f"sup:{s.get('sup','?').replace('state=','')}")
     parts.append(f"${cost:.2f}")
     line = "  ".join(parts)
+    if s.get("review"): line += f"\n           ↳ {s['review']}"
     if s.get("needs_operator"): line += f"\n           \u21b3 NEEDS OPERATOR: {s['needs_operator']}"
     if s.get("cohort_error"): line += f"\n           \u21b3 {s['cohort_error']}"
     if s.get("recovery"): line += f"\n           \u21b3 {s['recovery']}"
@@ -162,7 +203,6 @@ def run(cfg, key: str, once: bool = False, interval: int = 20) -> int:
         elif time.time() - last_beat > 120:
             print(f"{_now()}  · watching — still {s['state']}" + (f", {s['attempt'].split('[')[0].strip()}" if s.get('attempt') else "") + f"  ${cost:.2f}", flush=True); last_beat = time.time()
         if once or s["state"] in ("human-gate-1", "done"):
-            if s["state"] in ("human-gate-1", "done"): print(f"{_now()}  READY FOR {identity.OWNER.upper()}" + (f": https://github.com/{publish.REPO}/pull/{s['pr']}" if s.get('pr') else ""), flush=True)
             return 0
         time.sleep(interval)
 

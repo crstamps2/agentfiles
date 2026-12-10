@@ -85,7 +85,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(lifecycle.publish, "current_branch", return_value="internal/zip-7873-x"),
             patch.object(lifecycle.publish, "github_write", side_effect=lambda v, a, c: self.gh_writes.append((v, a))),
             patch.object(lifecycle.publish, "record_pr_on_worktree"),
-            patch.object(lifecycle, "_notify_once", side_effect=lambda tdir, key, title, body: self.notified.append(title)),
+            patch.object(lifecycle, "_notify_once", side_effect=lambda tdir, key, title, body, **kw: self.notified.append(title)),
             patch.object(lifecycle, "_pr_house_style", side_effect=lambda cfg, key, wt, t: ("INTERNAL: Add ZUI Well component ZIP-7873", self.fake_body())),
         ]
         for p in self.patches: p.start()
@@ -124,8 +124,12 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual([s.stage for s in steps], ["implement", "implement", "implement", "gates", "draft-pr", "ready", "bot-loop", "bot-loop"])
         self.assertEqual(t.state, "human-gate-1"); self.assertEqual(len(self.replies), 1)
         self.assertEqual([v for v, a in self.gh_writes], ["pr-edit-body"])
-        lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, "ZIP-7873", self.wt, hopper_index=2)   # one more step at the gate
-        self.assertIn("ZIP-7873 ready for review", self.notified)      # existing PR gets the plan-derived title/body
+        with patch("watch.verified_review_head", return_value=None, create=True):
+            lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, "ZIP-7873", self.wt, hopper_index=2)
+        self.assertFalse(self.notified, "a stale review must not interrupt the user")
+        with patch("watch.verified_review_head", return_value="a" * 40, create=True):
+            lifecycle.step(self.cfg, FakeRunner(self.cfg, []), None, "ZIP-7873", self.wt, hopper_index=2)
+        self.assertIn("ZIP-7873: Ready for your review", self.notified)
         self.assertEqual(self.replies[0][1], "No change needed; summary only.")
 
     def test_serial_execution_runs_a_later_prerequisite_before_its_dependent(self):
@@ -1978,6 +1982,17 @@ if __name__ == "__main__":
 class NotificationTests(unittest.TestCase):
     """Uses the REAL _notify_once: LifecycleTests stubs it, so a test of its own behaviour must not
     live in that fixture (ZIP-7874 re-notification)."""
+
+    def test_a_review_alert_is_once_per_head_even_after_the_reminder_interval(self):
+        with tempfile.TemporaryDirectory() as d:
+            tdir = pathlib.Path(d)
+            with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)), \
+                    patch("workspaces.PRODUCTION_ROOT", tdir.parent.parent), patch("workspaces.notify", return_value=True) as app:
+                for head in ("a", "a", "b"):
+                    lifecycle._notify_once(tdir, "ISSUE-1", "Ready for your review", f"PR #1 at {head * 40}", remind=False)
+                    for marker in tdir.glob(".notified-*"):
+                        os.utime(marker, (1, 1))
+                self.assertEqual(app.call_count, 2)
 
     def test_a_standing_human_block_re_notifies_every_six_hours(self):
         sent = []

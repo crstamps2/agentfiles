@@ -934,7 +934,7 @@ def main(argv=None) -> int:
     wa_adopt.add_argument("--backend", choices=["orca"], required=True)
     wa_adopt.add_argument("--workspace", required=True)
     wa_adopt.add_argument("--agent-terminal", required=True)
-    ro = sub.add_parser("run-once", help="advance one ticket through plan -> implement -> gates -> draft PR -> CI -> ready -> bot review -> Human Gate 1")
+    ro = sub.add_parser("run-once", help="advance one ticket through plan -> implement -> gates -> draft PR -> CI -> ready -> bot review -> your review")
     ro.add_argument("--ticket", required=True); ro.add_argument("--worktree", required=True)
     ro.add_argument("--max-steps", type=int, default=12); ro.add_argument("--wait-on-resource", type=int, default=0, metavar="MINUTES")
     ro.add_argument("--supervised", action="store_true", help="launchd mode: exit 0 only at human-gate-1/done; exit 1 on any wait so KeepAlive restarts us")
@@ -1086,7 +1086,7 @@ def main(argv=None) -> int:
                 if a.ticket not in cohort.members(cfg):
                     if cohort.available(cfg) < 1:
                         ap.error(f"cohort is full ({len(cohort.members(cfg))}/{cohort.load(cfg).capacity}); "
-                                 f"{a.ticket} waits for a verified Human Gate 1 release or an explicit park")
+                                 f"{a.ticket} waits until a ticket is verified ready for your review or explicitly parked")
                     cohort.reserve(cfg, a.ticket, "manual-resume"); admitted_now = True
                     (tdir / "PARKED").unlink(missing_ok=True); (tdir / "PARKED.json").unlink(missing_ok=True)
             except cohort.CohortError as exc:

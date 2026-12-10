@@ -53,7 +53,8 @@ def label(cfg, t: state.Ticket, queued: int | None = None) -> Label:
             pr = json.loads((tdir / "ci.json").read_text()).get("pr")
         except (OSError, ValueError):
             pr = None
-        return Label(False, f"ready · PR #{pr}" if pr else "ready for review", BLUE, "checkmark.circle")
+        phase = "done" if t.state == "done" else "review"
+        return Label(False, f"{phase} · PR #{pr}" if pr else phase, BLUE, "checkmark.circle" if phase == "done" else "eye")
     if queued is not None:
         return Label(False, f"queued #{queued}", GRAY, "clock")
     if (tdir / "HUMAN").exists() or t.state == "decision-required" or OWNER_QUESTION.search(t.reason or ""):

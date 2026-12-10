@@ -83,7 +83,7 @@ class SidebarTests(unittest.TestCase):
         self.assertEqual(sidebar.label(self.cfg, t)[:2], (True, "self-healing"))
         t = self.ticket("ZIP-1", "human-gate-1")
         (self.cfg.ticket_dir("ZIP-1") / "ci.json").write_text(json.dumps({"pr": 48731}))
-        self.assertEqual(sidebar.label(self.cfg, t)[:2], (False, "ready · PR #48731"))
+        self.assertEqual(sidebar.label(self.cfg, t)[:2], (False, "review · PR #48731"))
         t = self.ticket("ZIP-1", "implement")
         self.assertEqual(sidebar.label(self.cfg, t, queued=3)[:2], (False, "queued #3"))
 
@@ -141,7 +141,7 @@ class StallTests(SidebarTests):
 
     def test_waiting_on_owner_or_review_is_not_a_stall(self):
         self.assertEqual(sidebar.label(self.cfg, self.stale("ZIP-1", reason="reviewer questions need the owner: x")).text, f"needs {identity.OWNER}")
-        self.assertTrue(sidebar.label(self.cfg, self.stale("ZIP-2", stage="human-gate-1")).text.startswith("ready"))
+        self.assertEqual(sidebar.label(self.cfg, self.stale("ZIP-2", stage="human-gate-1")).text, "review")
 
     def test_the_watchdog_notifies_once_per_stall(self):
         import cohort

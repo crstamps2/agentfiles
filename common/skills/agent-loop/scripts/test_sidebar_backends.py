@@ -85,7 +85,7 @@ class MixedSidebarTests(unittest.TestCase):
         cases = [("implement", {}, "implementing"),
                  ("blocked", {"recovery": {"active": {"status": "waiting-provider"}}}, "quota wait"),
                  ("blocked", {"recovery": {"active": {"status": "waiting-repair"}}}, "self-healing"),
-                 ("decision-required", {}, f"needs {identity.OWNER}"), ("human-gate-1", {}, "ready · PR #123")]
+                 ("decision-required", {}, f"needs {identity.OWNER}"), ("human-gate-1", {}, "review · PR #123")]
         for stage, kwargs, expected in cases:
             with self.subTest(stage=stage):
                 for key in self.apps:

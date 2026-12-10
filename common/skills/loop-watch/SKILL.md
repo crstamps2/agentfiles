@@ -75,7 +75,9 @@ and higher-authority gates. It returns to autonomy only through:
 /agent-loop-auto
 ```
 
-In native Orca Pi Chat, answer questions normally without taking ownership. For requested edits,
+In native Orca Pi Chat, answer questions normally without taking ownership. For a status question,
+call `ticket_status` directly unless the chat already supplied the snapshot. A sidebar review label
+or a non-draft PR alone does not mean the current head is ready for your review. For requested edits,
 use the in-chat handoff confirmation; do not redirect the user to a terminal. If the extension
 supplies a bounded observer snapshot, report it instead of repeating the commands.
 Automated wakes, raw RPC input, headless input, and `/loop-watch` startup do not claim foreground ownership.
@@ -86,5 +88,5 @@ tools without explicit higher-authority authorization.
 ## Never cross the role boundary
 
 Do not admit or park tickets, alter capacity, restart foreground supervision, reclaim a lease by
-age, erase `HUMAN`, or claim repair, publication, or Human Gate 1 completion without the receipts
+age, erase `HUMAN`, or claim repair, publication, or readiness for your review without the receipts
 in the shared reference.

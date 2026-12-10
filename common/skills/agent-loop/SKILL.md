@@ -40,7 +40,7 @@ python3 "$R/runner.py" supervise status
 ```
 
 Report autonomous cohort slots, foreground ownership separately, real product or API decisions,
-active recovery or repair waits, verified Human Gate 1 candidates, and the next eligible admission.
+active recovery or repair waits, tickets verified ready for your review, and the next eligible admission.
 Do not open panes, tabs, agents, watches, or loops merely to obtain status. Do not model-poll.
 
 ## Explicit operations

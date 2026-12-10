@@ -85,6 +85,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(lifecycle.publish, "current_branch", return_value="internal/zip-7873-x"),
             patch.object(lifecycle.publish, "github_write", side_effect=lambda v, a, c: self.gh_writes.append((v, a))),
             patch.object(lifecycle.publish, "record_pr_on_worktree"),
+            patch("watch.verified_review_head", return_value=None),
             patch.object(lifecycle, "_notify_once", side_effect=lambda tdir, key, title, body, **kw: self.notified.append(title)),
             patch.object(lifecycle, "_pr_house_style", side_effect=lambda cfg, key, wt, t: ("INTERNAL: Add ZUI Well component ZIP-7873", self.fake_body())),
         ]
@@ -118,7 +119,10 @@ class LifecycleTests(unittest.TestCase):
     def test_happy_path_reaches_human_gate_1(self):
         self.comments = [{"kind": "issue", "id": 1, "path": None, "line": None, "reply_to": None, "sha": None, "body": "LGTM summary", "body_hash": "h1"}]
         self.adjudication = {"decisions": [{"id": 1, "decision": "decline", "reply": "No change needed; summary only."}]}
-        r, steps, t = self.run_once()
+        with patch("watch.verified_review_head", return_value="a" * 40):
+            r, steps, t = self.run_once()
+        self.assertEqual(self.notified, ["ZIP-7873: Ready for your review"], "the supervisor exits at this transition")
+        self.notified.clear()
         self.assertEqual(r.calls, ["001", "002"])
         self.assertEqual(self.marked, [47888])
         self.assertEqual([s.stage for s in steps], ["implement", "implement", "implement", "gates", "draft-pr", "ready", "bot-loop", "bot-loop"])

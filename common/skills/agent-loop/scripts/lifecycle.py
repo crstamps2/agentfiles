@@ -186,6 +186,15 @@ def _ledger_path(cfg, key) -> pathlib.Path:
     return cfg.ticket_dir(key) / "bot-ledger.json"
 
 
+def _review_message(cfg, key, pr) -> str:
+    import watch
+    head = watch.verified_review_head(cfg, key, pr)
+    if not head:
+        return "review not verified for the current head"
+    _notify_once(cfg.ticket_dir(key), key, f"{key}: Ready for your review", f"https://github.com/{publish.REPO}/pull/{pr} at {head}", remind=False)
+    return "waiting for your review"
+
+
 def _ci_state_path(cfg, key) -> pathlib.Path:
     return cfg.ticket_dir(key) / "ci.json"
 
@@ -701,11 +710,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
 
     if t.state == "human-gate-1":
         pr = _load_json(_ci_state_path(cfg, key), {}).get("pr")
-        import watch
-        head = watch.verified_review_head(cfg, key, pr)
-        if head:
-            _notify_once(tdir, key, f"{key}: Ready for your review", f"https://github.com/{publish.REPO}/pull/{pr} at {head}", remind=False)
-        return Step(key, "human-gate-1", "waiting for your review" if head else "review not verified for the current head", wait=True)
+        return Step(key, t.state, _review_message(cfg, key, pr), wait=True)
     if t.state != "bot-loop":
         return Step(key, t.state, "no handler", wait=True)
 
@@ -772,7 +777,7 @@ def step(cfg, runner, ctx, key: str, wt, *, hopper_index: int, pr_number: int | 
                                    "review fixes were promised in replies but never implemented: "
                                    + ", ".join(f"comment {cid} -> task {tid}" for cid, tid in unmet.items()))
             t = state.transition(t, "human-gate-1"); _save(cfg, t)
-            return Step(key, "bot-loop", "all bot comments adjudicated; CI green", detail="review checks finished", wait=True)
+            return Step(key, "bot-loop", "all bot comments adjudicated; CI green", detail=_review_message(cfg, key, pr), wait=True)
         rounds = cis.get("bot_rounds", 0)
         if rounds >= MAX_BOT_ROUNDS:
             failed = cfg.state_root / "botreview" / key / f"round-{rounds}"

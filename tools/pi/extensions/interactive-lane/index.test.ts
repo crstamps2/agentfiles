@@ -209,6 +209,14 @@ test("a status question can inspect the ticket while the writer keeps working", 
 	assert.ok(!h.calls.some(a => ["enter", "transfer", "return", "check"].includes(a[2])));
 });
 
+test("an unbound chat cannot use ticket_status to inspect a different ticket", async t => {
+	const h = chat(t);
+	h.unbind();
+	await assert.rejects(h.registered.get("ticket_status").execute("one", { ticket: "OTHER-1" }, undefined, undefined, h.ctx), /No factory ticket/);
+	assert.ok(!h.calls.some(a => a[1] === "watch"));
+	assert.equal(h.dialogs(), 0);
+});
+
 test("native chat confirms work in place and waits for the same writer to yield", async t => {
 	const h = chat(t);
 	await h.emit("input", { source: "rpc", text: "Make that change" });

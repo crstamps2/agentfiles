@@ -87,12 +87,20 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	let rpcInput = false, observer = false;
-	function clearChat() { chat.reset(); rpcInput = observer = false; }
+	const steers: string[] = [];
+	function clearChat() { chat.reset(); steers.length = 0; rpcInput = observer = false; }
 	const monitors = monitorContinuations();
 	function invalidateChat() { monitors.clear(); clearChat(); }
 	pi.on("session_shutdown", invalidateChat);
 	pi.on("message_start", (event, ctx) => {
-		if (isChat(ctx) && (event.message.role === "user" || event.message.role === "custom")) chat.messageBoundary();
+		if (!isChat(ctx)) return;
+		const m = event.message;
+		if (m.role !== "user" && m.role !== "custom") return;
+		if (steers.length) {
+			const text = typeof m.content === "string" ? m.content : m.content.find(p => p.type === "text")?.text;
+			if (m.role === "user" && text === steers[0]) { steers.shift(); return; }
+			clearChat();
+		} else chat.messageBoundary();
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		invalidateChat();
@@ -103,6 +111,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("input", async (event, ctx) => {
 		if (isChat(ctx)) {
+			if (event.source === "rpc" && event.streamingBehavior === "steer" && !COORDINATOR.test(event.text.trim())) {
+				monitors.clear();
+				chat.steer();
+				const text = "In-scope guidance for the current work, not approval for any new action:\n" + event.text;
+				steers.push(text);
+				return { action: "transform", text, images: event.images };
+			}
 			invalidateChat();
 			observer = COORDINATOR.test(event.text.trim());
 			rpcInput = event.source === "rpc" && !event.streamingBehavior && !observer;

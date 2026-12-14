@@ -390,6 +390,23 @@ for (const [name, approve, verified] of [["declined", false, true], ["unverified
 	});
 }
 
+test("a live RPC steer continues only the existing writer and never transfers it", async t => {
+	const h = chat(t);
+	h.yieldWriter();
+	await h.emit("input", { source: "rpc", text: "Implement the task" });
+	await h.emit("before_agent_start", { messageType: "user" });
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	const steer = { source: "rpc", streamingBehavior: "steer", text: "Use List Meta there" };
+	const transformed = await h.emit("input", steer);
+	assert.match(transformed?.text ?? "", /not approval/i);
+	await h.emit("message_start", { message: { role: "user", content: [{ type: "text", text: transformed.text }] } });
+	assert.equal(await h.emit("tool_call", { toolName: "edit" }), undefined);
+	h.setOwner("another-pane");
+	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
+	assert.equal(h.dialogs(), 0);
+	assert.ok(!h.calls.some(args => ["enter", "transfer", "return"].includes(args[2])));
+});
+
 test("a stale native dialog cannot authorize a queued input or a later run", async t => {
 	const dialog = Promise.withResolvers<boolean>();
 	const opened = Promise.withResolvers<void>();

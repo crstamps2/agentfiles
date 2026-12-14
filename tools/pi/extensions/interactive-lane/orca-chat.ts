@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 export type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null; session?: string };
 type Run = (action: string, ctx: ExtensionContext, extra?: string[]) => Promise<Ownership>;
-type Request = { eligible: boolean; continuation?: boolean; ticket?: string; approval?: Promise<boolean> };
+type Request = { eligible: boolean; writer?: boolean; advisory?: boolean; continuation?: boolean; ticket?: string; approval?: Promise<boolean> };
 
 // Orca's marker identifies the transport, not the author. A generic RPC client must
 // not be able to grant its own handoff by answering an extension UI request.
@@ -72,9 +72,19 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			if (!await request.approval || request !== current) return NO_WORK;
 			const check = await run("check", ctx);
 			if (current !== request || check.ticket !== request.ticket || !owns(ctx, check)) return NO_WORK;
-			if (check.mode === "interactive") return;
+			if (check.mode === "interactive") { request.writer = true; return; }
 			return `${state.ticket}: foreground tools must wait for the same-worktree writer to yield. Respond in chat; do not poll.`;
 		} catch (error) { return `Cannot verify workspace ownership: ${String(error)}. Respond in chat without running this tool.`; }
 	}
-	return { guard, start, confirm, request: () => current, reset() { start(false); }, messageBoundary() { if (current.approval) start(false); } };
+	return {
+		guard, start, confirm, request: () => current, reset() { start(false); },
+		steer() {
+			const previous = current;
+			// Supersede pending dialogs. Only a completed writer check can carry across input.
+			const next = start(false, previous.writer || previous.continuation ? previous.ticket : undefined);
+			next.advisory = previous.eligible || previous.advisory;
+			next.ticket = previous.ticket;
+		},
+		messageBoundary() { if (current.approval || current.advisory) start(false); }
+	};
 }

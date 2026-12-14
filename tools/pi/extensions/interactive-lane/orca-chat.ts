@@ -1,5 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { activeWriters } from "./writer-guidance.ts";
+
 export type Ownership = { mode: "unmanaged" | "autonomous" | "yielding" | "interactive" | "queued" | "human" | "other-session"; ticket: string | null; session?: string };
 type Run = (action: string, ctx: ExtensionContext, extra?: string[]) => Promise<Ownership>;
 type Request = { eligible: boolean; writer?: boolean; advisory?: boolean; continuation?: boolean; ticket?: string; approval?: Promise<boolean> };
@@ -66,6 +68,9 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			if (state.mode !== "yielding" && readOnly(pi, tool)) return;
 			if (request.continuation && (!owns(ctx, state) || state.mode !== "interactive")) return NO_WORK;
 			if ((!request.eligible && !request.continuation) || (state.mode !== "autonomous" && state.mode !== "interactive" && !owns(ctx, state))) return NO_WORK;
+			if (state.mode === "autonomous" && (await activeWriters(state.ticket, ctx.cwd)).length)
+				return "This ticket already has an implementation writer. Use ticket_guidance for a correction or ticket_status for a question; don't take over or start another writer.";
+			if (request !== current) return NO_WORK;
 			// Share the current turn's host check or dialog. Durable authority is the
 			// runner's ownership record, not a cached Yes carried across turns.
 			request.approval ??= owns(ctx, state) ? verifiedHost(ctx) : state.mode === "interactive" ? transfer(ctx, request, state) : authorize(ctx, request, tool);
@@ -82,7 +87,7 @@ export function orcaChat(pi: ExtensionAPI, run: Run, python: string, root: strin
 			const previous = current;
 			// Supersede pending dialogs. Only a completed writer check can carry across input.
 			const next = start(false, previous.writer || previous.continuation ? previous.ticket : undefined);
-			next.advisory = previous.eligible || previous.advisory;
+			next.advisory = true; // The correction can advise the running writer; it cannot acquire one.
 			next.ticket = previous.ticket;
 		},
 		messageBoundary() { if (current.approval || current.advisory) start(false); }

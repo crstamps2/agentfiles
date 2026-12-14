@@ -298,8 +298,8 @@ $PI_DIR/extensions/interactive-lane  ->  $AF_REPO/tools/pi/extensions/interactiv
 
 A direct user message in a TUI pane takes foreground ownership of its tracked worktree, outside
 cohort capacity. In native Orca Pi Chat, questions and built-in read-only inspection do not
-claim the ticket. The first tool that can change a managed workspace asks for confirmation in
-chat. A **Yes** authorizes later direct requests in that same chat while it owns the ticket;
+claim the ticket. An in-scope correction goes to the active implementation writer without transferring the ticket.
+A foreground takeover, when needed, still asks for confirmation in chat. A **Yes** authorizes later direct requests in that same chat while it owns the ticket;
 the runner still has to yield. If confirmation is declined or unavailable, conversation remains available. The macOS
 integration checks for Orca’s installed provider launcher before accepting a dialog reply.
 Coordinator startup, extension wakes, and raw RPC input never authorize a handoff.

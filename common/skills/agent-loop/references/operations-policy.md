@@ -18,12 +18,12 @@ configuration.
 
 | Actor or surface | May do | Must not do |
 | --- | --- | --- |
-| Direct user steering | Own one worktree as foreground work and direct a bounded change. | Return that worktree to autonomy automatically or displace unrelated autonomous work. |
+| Ticket chat | Steer an active writer within its task, or explicitly take foreground control of one worktree. | Return that worktree to autonomy automatically or displace unrelated autonomous work. |
 | `/agent-loop` | Observe and explicitly operate the autonomous fleet. | Coordinate one application issue or claim foreground ownership. |
 | `/loop-watch` | Observe one issue from bounded runner evidence and escalate facts. | Admit issues, create observation surfaces, restart supervision, or run implementation work. |
 | Runner, reconciler, and repair service | Apply durable contracts and allowlisted automation. | Expand communication, readiness, review, merge, or deployment permission. |
 
-A direct user request takes precedence over autonomous startup for its worktree. Delegated work uses
+A foreground takeover takes precedence over autonomous startup for its worktree; an advisory message leaves the existing writer in place. Delegated work uses
 the configured agent definition and approved integration path; a helper or coordinator must not
 silently replace its model, tool restrictions, or reviewer authority.
 
@@ -51,7 +51,10 @@ The interactive lane may claim foreground control only after real interactive us
 startup, extension wakes, raw RPC input, headless processes, and automated input do not claim it.
 Native Orca Pi Chat can answer questions without ownership. An affirmative handoff dialog in
 the verified host takes foreground control for that worktree and chat session. A chat prompt alone
-cannot take control. Later direct user requests in the same verified, owning chat reuse the native
+cannot take control. Steering is different: an in-scope text suggestion can be delivered to the single current implementation
+writer without authenticating its author or changing ownership. It is not an approval or a new task. It cannot extend the task’s
+file or tool limits, authorize publication, or resume the fleet. A delivery receipt is not evidence of implementation. If there
+are multiple writers or no reachable writer, do not guess a destination or replay into a later attempt. Later direct user requests in the same verified, owning chat reuse the native
 ownership record without another dialog; unrelated automated input and other sessions cannot reuse it. A one-shot pi-loop monitor completion
 can continue the same foreground request if this runtime recorded its authorized launch and both
 the monitor and callback IDs match. It must recheck the owning chat and ticket and cannot claim or
@@ -105,8 +108,7 @@ contains:
 - one concrete question; and
 - a durable checkpoint and valid resume target.
 
-Do not invent an owner ruling, user answer, or decision request to clear a queue. Direct user
-steering is foreground work, not a fabricated decision wait.
+Do not invent an owner ruling, user answer, or decision request to clear a queue. Neither an in-scope suggestion nor a foreground edit is a fabricated decision wait.
 
 ### Bounded self-healing
 

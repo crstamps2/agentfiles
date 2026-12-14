@@ -77,8 +77,10 @@ and higher-authority gates. It returns to autonomy only through:
 
 In native Orca Pi Chat, answer questions normally without taking ownership. For a status question,
 call `ticket_status` directly unless the chat already supplied the snapshot. A sidebar review label
-or a non-draft PR alone does not mean the current head is ready for your review. For requested edits,
-use the in-chat handoff confirmation; do not redirect the user to a terminal. If the extension
+or a non-draft PR alone does not mean the current head is ready for your review. For a correction while an implementation writer
+is working, call `ticket_guidance` directly: it sends the original text once without taking over. If there is no single
+reachable writer, report that; do not broadcast, take over, or ask the user to repeat the message. A separate foreground
+edit can still use the in-chat handoff; do not redirect the user to a terminal. If the extension
 supplies a bounded observer snapshot, report it instead of repeating the commands.
 Automated wakes, raw RPC input, headless input, and `/loop-watch` startup do not claim foreground ownership.
 Preserve legacy `HUMAN` manual work. If a snapshot reports a ready pull request, report the observed

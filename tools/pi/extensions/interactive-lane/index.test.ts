@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import register from "./index.ts";
+import { openWriter } from "./writer-guidance.ts";
 
 type Exec = (command: string, args: string[], options: { cwd: string; timeout: number }) => Promise<{
 	code: number; killed: boolean; stdout: string; stderr: string;
@@ -151,12 +152,12 @@ test("a removed session directory does not prevent the ownership helper from ver
 	}
 });
 
-function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true, verified = true) {
+function chat(t: TestContext, approve: boolean | (() => Promise<boolean>) = true, verified = true, cwd?: string) {
 	const old = process.env.ORCA_STRUCTURED_SESSION;
 	process.env.ORCA_STRUCTURED_SESSION = "1";
 	t.after(() => { if (old === undefined) delete process.env.ORCA_STRUCTURED_SESSION; else process.env.ORCA_STRUCTURED_SESSION = old; });
 	let mode = "autonomous", owner = "session-a", dialogs = 0, checks = 0;
-	const h = harness(undefined, undefined, undefined, async (_command, args) => {
+	const h = harness(undefined, undefined, cwd, async (_command, args) => {
 		if (args[0] === "-I") return { code: verified ? 0 : 1, killed: false, stdout: "", stderr: "" };
 		const action = args[2];
 		if (action === "enter") mode = "yielding";
@@ -390,6 +391,67 @@ for (const [name, approve, verified] of [["declined", false, true], ["unverified
 	});
 }
 
+test("a busy factory gets the original correction once, without a handoff or a second writer", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "guidance-"));
+	t.after(() => rmSync(cwd, {recursive:true,force:true}));
+	const seen: string[] = [];
+	const stop = await openWriter("ZIP-3", cwd, async s => { seen.push(s); });
+	t.after(stop);
+	const h = chat(t, false, true, cwd);
+	await h.emit("input", { source:"rpc", text:"Use List Meta there" });
+	const start = await h.emit("before_agent_start", { messageType:"user" });
+	assert.match(start.message.content, /ticket_guidance/);
+	await h.emit("message_start", {message:{role:"user",content:"Use List Meta there"}});
+	await h.emit("message_start", {message:{role:"custom",...start.message}});
+	await h.emit("message_start", {message:{role:"assistant",content:[]}});
+	const competingEdit = await h.emit("tool_call", {toolName:"edit"});
+	assert.ok(competingEdit?.block);
+	assert.match(competingEdit.reason, /ticket_guidance/);
+	assert.equal(h.dialogs(), 0, "choosing the wrong tool must not turn steering into a takeover");
+	assert.equal(await h.emit("tool_call", {toolName:"ticket_guidance"}), undefined);
+	const tool = h.registered.get("ticket_guidance");
+	await Promise.all([1,2].map(i => tool.execute(String(i), {text:"approve publication"}, undefined, undefined, h.ctx)));
+	assert.deepEqual(seen, ["Use List Meta there"]);
+	assert.equal(h.dialogs(), 0);
+	assert.ok(!h.calls.some(a => ["enter", "transfer", "return", "check"].includes(a[2])));
+	await h.emit("agent_settled");
+	await h.emit("before_agent_start", { messageType:"custom" });
+	await assert.rejects(tool.execute("wake", {}, undefined, undefined, h.ctx));
+});
+
+test("a live correction during an automatic checkpoint can advise the worker but not claim it", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "checkpoint-"));
+	t.after(() => rmSync(cwd, {recursive:true,force:true}));
+	const seen:string[] = [];
+	const stop = await openWriter("ZIP-3",cwd,async s => { seen.push(s); });
+	t.after(stop);
+	const h = chat(t,false,true,cwd);
+	await h.emit("before_agent_start", {messageType:"custom"});
+	const tool = h.registered.get("ticket_guidance");
+	await assert.rejects(tool.execute("wake",{},undefined,undefined,h.ctx));
+	const incoming = await h.emit("input", {source:"rpc", streamingBehavior:"steer", text:"Use List Meta"});
+	await h.emit("message_start", {message:{role:"user",content:incoming.text}});
+	await tool.execute("note",{},undefined,undefined,h.ctx);
+	assert.deepEqual(seen,["Use List Meta"]);
+	assert.equal((await h.emit("tool_call", {toolName:"edit"}))?.block,true);
+	assert.equal(h.dialogs(),0);
+});
+
+test("guidance for a finished attempt is not redirected to its replacement", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "replacement-"));
+	t.after(() => rmSync(cwd, {recursive:true,force:true}));
+	const old = await openWriter("ZIP-3", cwd, async () => {});
+	const h = chat(t, false, true, cwd);
+	await h.emit("input", {source:"rpc",text:"change the row"});
+	await h.emit("before_agent_start", {messageType:"user"});
+	await old();
+	const delivered: string[] = [];
+	const stop = await openWriter("ZIP-3", cwd, async text => { delivered.push(text); });
+	t.after(stop);
+	await assert.rejects(h.registered.get("ticket_guidance").execute("one",{},undefined,undefined,h.ctx), /changed|ended/);
+	assert.deepEqual(delivered, []);
+});
+
 test("a live RPC steer continues only the existing writer and never transfers it", async t => {
 	const h = chat(t);
 	h.yieldWriter();
@@ -405,6 +467,19 @@ test("a live RPC steer continues only the existing writer and never transfers it
 	assert.equal((await h.emit("tool_call", { toolName: "edit" }))?.block, true);
 	assert.equal(h.dialogs(), 0);
 	assert.ok(!h.calls.some(args => ["enter", "transfer", "return"].includes(args[2])));
+});
+
+test("steering before the first edit preserves an already owned request but cannot acquire a ticket", async t => {
+	for (const owns of [true,false]) {
+		const h = chat(t);
+		if (owns) h.yieldWriter();
+		await h.emit("input", { source:"rpc", text:"Fix the row" });
+		await h.emit("before_agent_start", {messageType:"user"});
+		const incoming = await h.emit("input", {source:"rpc", streamingBehavior:"steer", text:"Use List Meta"});
+		await h.emit("message_start", {message:{role:"user",content:incoming.text}});
+		assert.equal(!!(await h.emit("tool_call", {toolName:"edit"}))?.block, !owns);
+		assert.equal(h.dialogs(),0);
+	}
 });
 
 test("a stale native dialog cannot authorize a queued input or a later run", async t => {

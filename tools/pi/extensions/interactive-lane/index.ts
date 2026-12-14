@@ -1,4 +1,6 @@
 import * as fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { activeWriters, sendGuidance } from "./writer-guidance.ts";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,21 +88,43 @@ export default function (pi: ExtensionAPI) {
 			return { content: [{ type: "text", text: snapshot.stdout.trim() }], details: { ticket } };
 		},
 	});
-	let rpcInput = false, observer = false;
-	const steers: string[] = [];
-	function clearChat() { chat.reset(); steers.length = 0; rpcInput = observer = false; }
+	type Note = { text: string; id: string; targets?: Promise<string[]>; delivery?: Promise<void> };
+	let note: Note | undefined;
+	if (process.env.ORCA_STRUCTURED_SESSION) pi.registerTool({
+		name: "ticket_guidance", label: "Steer the current writer",
+		description: "Pass the current chat instruction, verbatim, to the already running implementation writer for this workspace. No handoff, new work or approvals.",
+		parameters: { type: "object", properties: {}, additionalProperties: false },
+		async execute(_id, _params, _signal, _onUpdate, ctx) {
+			const original = note, request = chat.request();
+			if (!isChat(ctx) || !original || (!request.eligible && !request.advisory) || !request.ticket) throw new Error("No current chat instruction to forward.");
+			const state = await run("status", ctx);
+			if (note !== original || request !== chat.request() || state.mode !== "autonomous" || state.ticket !== request.ticket) throw new Error("No matching autonomous writer for this instruction.");
+			original.delivery ??= sendGuidance(request.ticket, ctx.cwd, original.id, original.text, original.targets ?? Promise.resolve([]),
+				() => note === original && chat.request() === request);
+			await original.delivery;
+			return { content: [{ type: "text", text: "The running writer received the suggestion for its next safe step. Application is not yet verified." }], details: { ticket: request.ticket } };
+		},
+	});
+	let rpcInput = false, observer = false, responding = false;
+	const steers: { text: string; note?: Note }[] = [];
+	function clearChat() { chat.reset(); note = undefined; steers.length = 0; rpcInput = observer = responding = false; }
 	const monitors = monitorContinuations();
 	function invalidateChat() { monitors.clear(); clearChat(); }
 	pi.on("session_shutdown", invalidateChat);
 	pi.on("message_start", (event, ctx) => {
 		if (!isChat(ctx)) return;
 		const m = event.message;
+		if (m.role === "assistant") responding = true;
 		if (m.role !== "user" && m.role !== "custom") return;
 		if (steers.length) {
 			const text = typeof m.content === "string" ? m.content : m.content.find(p => p.type === "text")?.text;
-			if (m.role === "user" && text === steers[0]) { steers.shift(); return; }
+			if (m.role === "user" && text === steers[0].text) { note = steers.shift()!.note; return; }
 			clearChat();
-		} else chat.messageBoundary();
+		} else {
+			// Pi emits startup context as custom messages alongside the initial user input.
+			if (responding) note = undefined;
+			chat.messageBoundary();
+		}
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		invalidateChat();
@@ -115,12 +139,16 @@ export default function (pi: ExtensionAPI) {
 				monitors.clear();
 				chat.steer();
 				const text = "In-scope guidance for the current work, not approval for any new action:\n" + event.text;
-				steers.push(text);
+				note = undefined;
+				const ticket = chat.request().ticket;
+				steers.push({ text, note: event.images?.length ? undefined : { text: event.text, id: randomUUID(),
+					targets: ticket ? activeWriters(ticket, ctx.cwd).catch(() => []) : undefined } });
 				return { action: "transform", text, images: event.images };
 			}
 			invalidateChat();
 			observer = COORDINATOR.test(event.text.trim());
 			rpcInput = event.source === "rpc" && !event.streamingBehavior && !observer;
+			if (rpcInput && !event.images?.length) note = { text: event.text, id: randomUUID() };
 			return;
 		}
 		if (ctx.mode !== "tui" || event.source !== "interactive" || COORDINATOR.test(event.text.trim())) return;
@@ -129,6 +157,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", async (_event, ctx) => {
 		if (isChat(ctx)) {
+			responding = false;
 			const watch = observer && _event.messageType === "user";
 			const continuation = _event.messageType === "custom" ? monitors.take(_event.message, ctx.sessionManager.getSessionId(), ctx.cwd) : undefined;
 			const request = chat.start(rpcInput && _event.messageType === "user", continuation?.ticket);
@@ -143,6 +172,12 @@ export default function (pi: ExtensionAPI) {
 				} else {
 					if (state.mode === "unmanaged") return;
 					request.ticket = state.ticket ?? undefined;
+					request.writer = request.eligible && state.mode === "interactive" && state.session === ctx.sessionManager.getSessionId();
+					if (note && state.mode === "autonomous" && state.ticket) {
+						note.targets = activeWriters(state.ticket, ctx.cwd).catch(() => []);
+						await note.targets;
+					}
+					if (state.mode === "autonomous") content += "\nFor an in-scope correction to an implementation already in progress, use ticket_guidance directly instead of taking foreground control. A question is not a correction. If delivery is unavailable or uncertain, say so; never start a replacement writer or claim it was applied.";
 				}
 				if (watch && state.ticket) {
 					// Supply the existing observer's bounded snapshot without granting it a general shell.
@@ -172,13 +207,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (_event, ctx) => {
 		if (!isChat(ctx) && ctx.mode !== "tui") return;
-		if (isChat(ctx) && _event.toolName === "ticket_status") {
-			// A namesake tool from another extension is not the bounded observer registered here.
-			const matches = pi.getAllTools().filter(tool => tool.name === "ticket_status");
+		if (isChat(ctx) && ["ticket_status", "ticket_guidance"].includes(_event.toolName)) {
+			// A namesake from another extension is not one of the two ticket-bound tools above.
+			const matches = pi.getAllTools().filter(tool => tool.name === _event.toolName);
 			try {
 				if (matches.length === 1 && fs.realpathSync(matches[0].sourceInfo.path) === fs.realpathSync(fileURLToPath(import.meta.url))) return;
 			} catch { /* Missing or stale tool registration. */ }
-			return { block: true, reason: "Ticket status tool identity could not be verified." };
+			return { block: true, reason: "Ticket tool identity could not be verified." };
 		}
 		const request = chat.request();
 		const reason = isChat(ctx) ? await chat.guard(ctx, _event.toolName) : await guard(ctx);

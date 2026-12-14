@@ -595,8 +595,9 @@ class Runner:
             return "protocol", f"unsafe feedback.md: {e}", None
 
         timeout = min(float(task.timeout_s), float(self.cfg.heavy_stage_timeout_s))
-        env = {**os.environ, "AL_TASK_DIR": str(rec.path), "AL_TICKET": t.key, "AL_TASK": task.id}
-        argv = agentdef.pi_argv(agent, rec.path / "prompt.md", rec.path / "session", rec.path / "body.md")
+        env = {**os.environ, "AL_TASK_DIR": str(rec.path), "AL_TICKET": t.key, "AL_TASK": task.id,
+               "AL_GUIDANCE_WORKTREE": str(pathlib.Path(t.worktree or wt).resolve())}
+        argv = agentdef.pi_argv(agent, rec.path / "prompt.md", rec.path / "session", rec.path / "body.md", receive_guidance=True)
 
         holder = {"rec": rec}
 

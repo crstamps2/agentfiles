@@ -66,7 +66,8 @@ def assert_worker_safe(a: AgentDef) -> None:
         raise AgentDefError(f"{a.name}: worker must declare an explicit tools allowlist")
 
 
-def pi_argv(a: AgentDef, prompt_file, session_dir, body_file) -> list:
+def pi_argv(a: AgentDef, prompt_file, session_dir, body_file, *, receive_guidance=False) -> list:
+    receiver = pathlib.Path(__file__).resolve().parents[4] / "tools/pi/extensions/interactive-lane/writer-receiver.ts"
     return ["pi", "-p",
             "--model", a.model,
             "--thinking", a.thinking,
@@ -75,4 +76,5 @@ def pi_argv(a: AgentDef, prompt_file, session_dir, body_file) -> list:
             "--session-dir", str(session_dir),
             "--no-prompt-templates",
             "--no-extensions",          # built-in tools only: no MCP servers or language servers per agent
+            *(["-e", str(receiver)] if receive_guidance else []),
             f"@{prompt_file}"]

@@ -50,6 +50,19 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--append-system-prompt")+1], str(self.d/"body.md"))
         self.assertEqual(argv[argv.index("--session-dir")+1], str(self.d/"sess"))
         self.assertEqual(argv[-1], f"@{self.d/'prompt.md'}")
+    def test_only_implementation_attempts_load_the_receiver_without_adding_tools(self):
+        a = agentdef.load(self.d, "cloud-worker")
+        args = (a, self.d/"prompt", self.d/"session", self.d/"body")
+        ordinary = agentdef.pi_argv(*args)
+        writer = agentdef.pi_argv(*args, receive_guidance=True)
+        extra = writer.index("-e")
+        self.assertEqual(writer[:extra] + writer[extra+2:], ordinary)
+        receiver = pathlib.Path(writer[extra+1])
+        self.assertTrue(receiver.is_absolute() and receiver.is_file())
+        self.assertEqual(receiver.name, "writer-receiver.ts")
+        self.assertNotIn("-e", ordinary)
+        self.assertIn("--no-extensions", writer)
+
     def test_pi_argv_model_with_colon_is_not_mangled(self):
         (self.d/"colon-model.md").write_text(WORKER.replace("ollama-cloud/deepseek-v4-flash", "ollama-local/gpt-oss:20b"))
         a = agentdef.load(self.d, "colon-model")
